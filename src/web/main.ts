@@ -1,0 +1,158 @@
+import "@fontsource-variable/bricolage-grotesque";
+import "@fontsource-variable/jetbrains-mono";
+import "./style.css";
+import type { Point, createMap } from "./map";
+
+type Elevation = {
+  elevation: number;
+  unit: "m";
+  resolution: number;
+  verticalDatum: string;
+};
+
+type Dataset = { scope: "sample" | "national"; resolution: number };
+
+function element<T extends HTMLElement>(id: string) {
+  const target = document.getElementById(id);
+  if (!target) throw new Error(`Missing element ${id}`);
+  return target as T;
+}
+
+const form = element<HTMLFormElement>("coordinate-form");
+const latitudeInput = element<HTMLInputElement>("latitude");
+const longitudeInput = element<HTMLInputElement>("longitude");
+const result = element("result");
+const elevationValue = element("elevation-value");
+const elevationUnit = element("elevation-unit");
+const resultDetail = element("result-detail");
+const coverage = element("coverage-status");
+const mapStatus = element("map-status");
+const mapArea = element("map-area");
+const numberFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
+
+let map: ReturnType<typeof createMap> | undefined;
+let selected: Point = { latitude: latitudeInput.valueAsNumber, longitude: longitudeInput.valueAsNumber };
+let request: AbortController | undefined;
+let requestSequence = 0;
+let dataset: Dataset | undefined;
+let userHasSelected = false;
+
+function mapMessage(message: string) {
+  mapStatus.textContent = message;
+  mapStatus.hidden = message === "";
+}
+
+function showResult(state: "loading" | "error" | "success", message: string, value?: number) {
+  result.dataset.state = state;
+  elevationValue.textContent = value === undefined ? "—" : numberFormat.format(value);
+  elevationUnit.hidden = value === undefined;
+  resultDetail.textContent = message;
+  map?.setReading(value === undefined ? "" : `${numberFormat.format(value)} m`);
+
+  if (state === "loading") {
+    elevationValue.parentElement?.classList.remove("reveal");
+  } else if (state === "success") {
+    elevationValue.parentElement?.classList.add("reveal");
+  }
+}
+
+function unavailableMessage(code: string | undefined) {
+  switch (code) {
+    case "NO_DATA":
+      return dataset?.scope === "sample"
+        ? "No terrain data at this point in the Vienna sample. Try 48.2082, 16.3738."
+        : "No terrain data is available for this point.";
+    case "DATA_UNAVAILABLE":
+      return "The elevation dataset is currently unavailable.";
+    case "RATE_LIMITED":
+      return "Too many requests. Wait a moment and try again.";
+    default:
+      return "Could not look up this point. Try again in a moment.";
+  }
+}
+
+async function lookup(point: Point, revealOnMap: boolean) {
+  request?.abort();
+  const sequence = ++requestSequence;
+  const controller = new AbortController();
+  request = controller;
+  selected = point;
+  map?.setPoint(point, revealOnMap);
+  showResult("loading", "Looking up the selected point…");
+
+  const timeout = window.setTimeout(() => controller.abort(), 8_000);
+  const query = new URLSearchParams({ lat: String(point.latitude), lon: String(point.longitude) });
+  try {
+    const response = await fetch(`/api/elevation?${query}`, { signal: controller.signal });
+    const payload: Partial<Elevation> & { error?: { code?: string } } = await response.json();
+    if (sequence !== requestSequence) return;
+
+    if (response.ok && typeof payload.elevation === "number" && Number.isFinite(payload.elevation) && payload.unit === "m") {
+      const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "Height above the Adriatic" : payload.verticalDatum;
+      const detail = verticalDatum ? `Metres · ${verticalDatum}` : "Metres";
+      showResult("success", detail, payload.elevation);
+    } else {
+      const code = response.status === 429 ? "RATE_LIMITED" : payload.error?.code;
+      showResult("error", unavailableMessage(code));
+    }
+  } catch {
+    if (sequence === requestSequence) showResult("error", unavailableMessage(undefined));
+  } finally {
+    window.clearTimeout(timeout);
+    if (request === controller) request = undefined;
+  }
+}
+
+function mapSelection({ latitude, longitude }: Point) {
+  userHasSelected = true;
+  // Seven decimal places retain sufficient precision for the 1 m source grid.
+  latitudeInput.value = latitude.toFixed(7);
+  longitudeInput.value = longitude.toFixed(7);
+  void lookup({ latitude: latitudeInput.valueAsNumber, longitude: longitudeInput.valueAsNumber }, false);
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  userHasSelected = true;
+  void lookup({ latitude: latitudeInput.valueAsNumber, longitude: longitudeInput.valueAsNumber }, true);
+});
+
+async function initializeMap() {
+  try {
+    const { createMap } = await import("./map");
+    map = createMap(element("terrain-map"), mapSelection, mapMessage);
+    if (dataset?.scope === "sample" && !userHasSelected) map.showViennaSample();
+    map.setPoint(selected, userHasSelected);
+    if (!elevationUnit.hidden) map.setReading(`${elevationValue.textContent} m`);
+  } catch {
+    mapMessage("The map is unavailable in this browser. You can still enter coordinates.");
+  }
+}
+
+async function initializeDataset() {
+  try {
+    const response = await fetch("/api", { signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) throw new Error("Dataset metadata unavailable");
+    const payload: { dataset?: Dataset | null } = await response.json();
+    if (!payload.dataset || !["sample", "national"].includes(payload.dataset.scope)) {
+      throw new Error("Dataset inactive");
+    }
+
+    dataset = payload.dataset;
+    mapArea.textContent = dataset.scope === "sample" ? "Vienna sample" : "Austria";
+    coverage.textContent = dataset.scope === "sample"
+      ? "Vienna sample · 1 m terrain grid · BEV via Mapterhorn"
+      : "Austria · 1 m terrain grid · BEV via Mapterhorn";
+
+    if (!userHasSelected) {
+      if (dataset.scope === "sample") map?.showViennaSample();
+      void lookup(selected, false);
+    }
+  } catch {
+    coverage.textContent = "Elevation data is currently unavailable.";
+    if (requestSequence === 0) showResult("error", unavailableMessage("DATA_UNAVAILABLE"));
+  }
+}
+
+void initializeMap();
+void initializeDataset();

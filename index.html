@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#F6F1EE" />
+    <meta name="description" content="Look up ground elevation across Austria with an open 1 metre terrain grid from Mapterhorn and BEV. A shiftbloom studio project." />
+    <link rel="icon" href="/bloom.svg" type="image/svg+xml" />
+    <title>elevation. · shiftbloom studio</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#coordinate-form">Skip to the elevation lookup</a>
+    <header class="top">
+      <div class="wrap top-inner">
+        <a class="brand" href="/" aria-label="Elevation home">
+          <img src="/bloom.svg" alt="" width="30" height="30" />
+          <span>elevation<span class="seed">.</span></span>
+        </a>
+        <nav class="site-links" aria-label="Project links">
+          <a href="#api-guide">API</a>
+          <a class="studio-wordmark" href="https://shiftbloom.studio/">shiftbloom<span> studio<span class="seed">.</span></span></a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow intro-tag">An open tool by shiftbloom studio</p>
+        <h1 id="page-title">Ground elevation<span class="seed">.</span></h1>
+        <p>Look up the height of the ground at a point in Austria.</p>
+      </section>
+
+      <section class="viewer" aria-label="Elevation explorer">
+        <div class="map-panel" aria-describedby="map-help">
+          <div id="terrain-map" class="terrain-map"></div>
+          <div id="map-status" class="map-status" aria-live="polite">Loading map…</div>
+          <div class="map-stamp" aria-hidden="true"><span class="seed-dot"></span><span id="map-area">Austria</span></div>
+        </div>
+
+        <div class="inspector">
+          <h2>Look up a point</h2>
+          <p id="map-help" class="instructions">Click the map or enter coordinates in decimal degrees.</p>
+          <form id="coordinate-form" action="/api/elevation" method="get" aria-label="Look up coordinates">
+            <div class="fields">
+              <label for="latitude">Latitude
+                <input id="latitude" name="lat" type="number" inputmode="decimal" step="any" min="-90" max="90" value="48.2082" required />
+              </label>
+              <label for="longitude">Longitude
+                <input id="longitude" name="lon" type="number" inputmode="decimal" step="any" min="-180" max="180" value="16.3738" required />
+              </label>
+            </div>
+            <button type="submit" class="lookup-button">
+              Find elevation
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8h10.75m-4.5-4.5L13.25 8l-4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </form>
+
+          <div id="result" class="result" role="status" aria-atomic="true" data-state="idle">
+            <p class="eyebrow result-label">Elevation</p>
+            <div class="result-reading"><span id="elevation-value">—</span><span class="result-unit" id="elevation-unit" hidden>m</span></div>
+            <p id="result-detail" class="result-detail">The elevation will appear here.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="dataset-note" aria-label="Dataset information">
+        <span class="seed-dot" aria-hidden="true"></span>
+        <p id="coverage-status">Checking dataset coverage…</p>
+        <a href="https://mapterhorn.com/attribution/">Source and attribution <span aria-hidden="true">↗</span></a>
+      </section>
+
+      <section id="api-guide" class="api-guide" aria-labelledby="api-title">
+        <div class="api-intro">
+          <p class="eyebrow">For developers</p>
+          <h2 id="api-title">Elevation API<span class="seed">.</span></h2>
+          <p>Query one point by latitude and longitude, or send several locations in a single request. Heights are returned in metres.</p>
+          <a href="https://github.com/shiftbloom-studio/elevation/blob/main/docs/api.md">API documentation <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="api-examples" aria-label="API request examples">
+          <div class="example">
+            <p class="eyebrow">Single point</p>
+            <pre><code><span>GET</span> /api/elevation?lat=48.2082&amp;lon=16.3738</code></pre>
+          </div>
+          <div class="example">
+            <p class="eyebrow">Batch</p>
+            <pre><code><span>POST</span> /api/elevation
+Content-Type: application/json
+<span>{</span> "locations": [
+  <span>{</span> "latitude": 48.2082, "longitude": 16.3738 <span>}</span>,
+  <span>{</span> "latitude": 48.209173, "longitude": 16.373572 <span>}</span>
+] <span>}</span></code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap foot">
+      <a class="studio-wordmark" href="https://shiftbloom.studio/">shiftbloom<span> studio<span class="seed">.</span></span></a>
+      <nav class="site-links" aria-label="Further links">
+        <a href="https://github.com/shiftbloom-studio/elevation">Source code</a>
+        <a href="/third-party-notices.txt">Licenses</a>
+        <a href="https://shiftbloom.studio/imprint">Imprint</a>
+        <a href="https://shiftbloom.studio/privacy">Privacy</a>
+      </nav>
+    </footer>
+    <noscript><p class="wrap">JavaScript enables the map and coordinate lookup. The JSON API is available at <code>/api</code>.</p></noscript>
+    <script type="module" src="/src/web/main.ts"></script>
+  </body>
+</html>
