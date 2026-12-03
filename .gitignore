@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.data/
+.env*
+.dev.vars*
+__pycache__/
+.venv/
+*.tsbuildinfo
