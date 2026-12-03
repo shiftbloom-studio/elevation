@@ -328,7 +328,7 @@ def publish(release_path, remote, archive):
     scope = "sample" if release_path.name == SAMPLE_RELEASE else "national"
     verify_local_release(release_path, scope)
     if ":" not in remote or remote.endswith(":"):
-        raise ValueError("Supply an rclone destination with a bucket, for example elevation:shiftbloom-elevation-at1")
+        raise ValueError("Supply an rclone destination with a bucket, for example elevation:elevation-at")
     remote = remote.rstrip("/")
     destination = f"{remote}/{release_path.name}"
     manifest_path = release_path / "manifest.json"

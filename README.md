@@ -40,14 +40,16 @@ npm audit --audit-level=moderate
 
 ## Publish Austria to Cloudflare
 
-Use a Workers Paid account with an active `shiftbloom.studio` zone. Create the private R2 bucket `shiftbloom-elevation-at1` and configure an `rclone` S3 remote scoped to that bucket. Wrangler uses your Cloudflare login for the Worker and custom domain. The read-only lookup path uses an R2 binding, with no public bucket URL or S3 credentials in the Worker.
+Use a Workers Paid account with an active `shiftbloom.studio` zone. The Worker `elevation`, the private R2 bucket `elevation-at` and the custom domain `elevation.shiftbloom.studio` are provisioned in the account. Configure an `rclone` S3 remote named `elevation` with an R2 API token scoped to that bucket. The read-only lookup path uses an R2 binding, with no public bucket URL or S3 credentials in the Worker.
+
+Wrangler authenticates with an account API token scoped to the `elevation` Worker, since `wrangler login` does not support Worker-scoped permissions. Keep both values out of the repository.
 
 ```sh
-npm exec -- wrangler login
-npm exec -- wrangler r2 bucket create shiftbloom-elevation-at1
+export CLOUDFLARE_API_TOKEN=<worker-scoped-api-token>
+export CLOUDFLARE_ACCOUNT_ID=<account-id>
 python scripts/data/import_at1.py download
 python scripts/data/import_at1.py national
-python scripts/data/import_at1.py publish .data/at1-2025-v1 --archive .data/source/at1.tar --remote elevation:shiftbloom-elevation-at1
+python scripts/data/import_at1.py publish .data/at1-2025-v1 --archive .data/source/at1.tar --remote elevation:elevation-at
 npm run deploy
 ```
 
