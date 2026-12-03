@@ -30,7 +30,7 @@ The download resumes into `.data/source/at1.tar.part` and renames the complete f
 Configure an rclone Cloudflare R2 remote named `elevation` with read/write credentials scoped to the private terrain bucket. Set `no_check_bucket = true` for the object-scoped token. Supply the original TAR when publishing a national release. [rclone R2 configuration](https://rclone.org/s3/#cloudflare-r2)
 
 ```bash
-python scripts/data/import_at1.py publish .data/at1-2025-v1 --remote elevation:shiftbloom-elevation-at1 --archive .data/source/at1.tar
+python scripts/data/import_at1.py publish .data/at1-2025-v1 --remote elevation:elevation-at --archive .data/source/at1.tar
 ```
 
 The publisher stores the original archive at `sources/at1/5fb10eee3b3141d1432617222f2ca42c.tar`, verifies uploaded terrain blocks against local contents, then writes the manifest. Set `DATASET_RELEASE` to the published release. Publish changed terrain under a new release name so cached blocks remain consistent.

@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "shiftbloom-elevation",
+  "name": "elevation",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-03",
   "workers_dev": false,
@@ -10,7 +10,7 @@
     "directory": "./dist",
     "run_worker_first": ["/api", "/api/*"]
   },
-  "r2_buckets": [{ "binding": "TERRAIN", "bucket_name": "shiftbloom-elevation-at1" }],
+  "r2_buckets": [{ "binding": "TERRAIN", "bucket_name": "elevation-at" }],
   "vars": { "DATASET_RELEASE": "at1-2025-v1" },
   "ratelimits": [
     { "name": "API_RATE", "namespace_id": "55110003", "simple": { "limit": 600, "period": 10 } }
