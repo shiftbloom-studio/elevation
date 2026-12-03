@@ -5,7 +5,6 @@
   "compatibility_date": "2026-12-03",
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "elevation.shiftbloom.studio", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     "run_worker_first": ["/api", "/api/*"]
