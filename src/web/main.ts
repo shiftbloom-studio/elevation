@@ -88,7 +88,7 @@ async function lookup(point: Point, revealOnMap: boolean) {
     if (sequence !== requestSequence) return;
 
     if (response.ok && typeof payload.elevation === "number" && Number.isFinite(payload.elevation) && payload.unit === "m") {
-      const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "Height above the Adriatic" : payload.verticalDatum;
+      const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "EVRF2000 Austria" : payload.verticalDatum;
       const detail = verticalDatum ? `Metres · ${verticalDatum}` : "Metres";
       showResult("success", detail, payload.elevation);
     } else {
