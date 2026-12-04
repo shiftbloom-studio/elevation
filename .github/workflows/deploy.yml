@@ -1,5 +1,5 @@
-name: Deploy Elevation
-run-name: Deploy Elevation (${{ inputs.dataset }})
+name: Prepare Austria R2 import session
+run-name: Prepare Austria R2 import session
 
 on:
   workflow_dispatch:
@@ -17,18 +17,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: elevation-deploy
+  group: elevation-national-r2-session
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
+  seal-session:
+    if: >-
+      github.repository == 'shiftbloom-studio/elevation' &&
+      github.ref == 'refs/heads/codex/elevation-national-r2-session' &&
+      github.actor == 'CuzImMartin' && github.triggering_actor == 'CuzImMartin' &&
+      inputs.dataset == 'national'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      DATASET_SCOPE: ${{ inputs.dataset }}
-      DATASET_RELEASE: ${{ inputs.dataset == 'sample' && 'at1-vienna-sample-v1' || 'at1-2025-v1' }}
-      ELEVATION_ORIGIN: https://elevation.shiftbloom.studio
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,101 +39,41 @@ jobs:
           package-manager-cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.13'
-      - name: Check that the Vienna sample is safe to activate
-        if: inputs.dataset == 'sample'
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
+          python-version: '3.15.2'
+      - name: Install pinned age
+        shell: bash
         run: |
-          node --input-type=module <<'JS'
-          const { CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DATASET_RELEASE } = process.env;
-          if (!/^[\da-f]{32}$/.test(CLOUDFLARE_ACCOUNT_ID) || !CLOUDFLARE_API_TOKEN) {
-            throw new Error('Missing scoped Worker credentials.');
-          }
-          const worker = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/elevation`;
-          const controlPlane = (path) => fetch(`${worker}${path}`, {
-            headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`, Accept: 'application/json' },
-            redirect: 'error', signal: AbortSignal.timeout(10_000),
-          });
-          const response = await controlPlane('/settings');
-          if (!response.ok) throw new Error(`Could not read Worker settings (HTTP ${response.status}).`);
-          const { success, result } = await response.json();
-          if (success !== true || !Array.isArray(result?.bindings)) throw new Error('Worker settings did not contain a binding list.');
-          const binding = result.bindings.find((entry) => entry.name === 'DATASET_RELEASE');
-          const activeSample = binding?.type === 'plain_text' && binding.text === DATASET_RELEASE;
-          if (!activeSample) {
-            const deployed = await controlPlane('/content/v2');
-            if (!deployed.ok) throw new Error(`Could not read the deployed Worker (HTTP ${deployed.status}).`);
-            const script = await deployed.text();
-            const bootstrap = script.includes('Elevation is not deployed yet.') && !script.includes('DATA_UNAVAILABLE');
-            if (!bootstrap) throw new Error('Sample activation requires the bootstrap Worker or an active sample.');
-          }
-          JS
-      - name: Install rclone
-        run: |
-          archive=rclone-v1.76.0-linux-amd64.zip
+          archive=age-v1.4.0-linux-amd64.tar.gz
           curl --fail --silent --show-error --location --retry 4 \
-            --output "$RUNNER_TEMP/$archive" "https://github.com/rclone/rclone/releases/download/v1.76.0/$archive"
-          echo "b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7  $RUNNER_TEMP/$archive" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/rclone-v1.76.0-linux-amd64" >> "$GITHUB_PATH"
-      - name: Build the Vienna sample
-        if: inputs.dataset == 'sample'
-        run: |
-          python -m pip install -r scripts/data/requirements.txt
-          python scripts/data/import_at1.py sample
-      - name: Prepare the R2 release
+            --output "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v1.4.0/$archive"
+          printf '%s  %s\n' '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd' \
+            "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/elevation-age"
+          tar -xzf "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP/elevation-age" --strip-components=1 age/age
+          "$RUNNER_TEMP/elevation-age/age" --version
+      - name: Encrypt the short-lived R2 import session
+        shell: bash
         env:
+          DATASET_SCOPE: ${{ inputs.dataset }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-        run: python scripts/data/r2_release.py "$DATASET_SCOPE"
-      - run: npm ci
-      - name: Deploy the Worker
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
-        run: npm run deploy -- --var "DATASET_RELEASE:$DATASET_RELEASE"
-      - name: Verify the deployed API
         run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { setTimeout as sleep } from 'node:timers/promises';
-          const { DATASET_SCOPE, DATASET_RELEASE, ELEVATION_ORIGIN } = process.env;
-          const request = (path, init) => fetch(new URL(path, ELEVATION_ORIGIN), {
-            ...init, headers: { Accept: 'application/json', ...init?.headers },
-            redirect: 'error', signal: AbortSignal.timeout(10_000),
-          });
-          let metadata;
-          let lastResponse;
-          for (let attempt = 0; attempt < 12; attempt++) {
-            const response = await request('/api');
-            lastResponse = `${response.status} (Ray ${response.headers.get('cf-ray') ?? 'unavailable'})`;
-            if (response.ok) {
-              metadata = await response.json();
-              if (metadata.dataset?.release === DATASET_RELEASE) break;
-            }
-            await sleep(5000);
-          }
-          assert.equal(metadata?.dataset?.release, DATASET_RELEASE, `Release check failed. Last HTTP status ${lastResponse}`);
-          assert.equal(metadata.dataset.scope, DATASET_SCOPE);
-          assert.equal(metadata.dataset.verticalDatum, 'EPSG:9274');
-          const point = await request('/api/elevation?lat=48.2082&lon=16.3738');
-          assert.equal(point.status, 200);
-          const result = await point.json();
-          assert.equal(result.elevation, 171.7);
-          assert.equal(result.unit, 'm');
-          const batch = await request('/api/elevation', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ locations: [
-              { latitude: 48.2082, longitude: 16.3738 },
-              { latitude: 52.52, longitude: 13.405 },
-            ] }),
-          });
-          assert.equal(batch.status, 200);
-          const { results } = await batch.json();
-          assert.equal(results.length, 2);
-          assert.deepEqual(results[0], result);
-          assert.equal(results[1].error.code, 'NO_DATA');
-          console.log(`Verified ${DATASET_RELEASE} on ${ELEVATION_ORIGIN}`);
-          JS
+          set -o pipefail
+          recipient_file=.github/scripts/r2-import-recipient.txt
+          mapfile -t recipients < "$recipient_file"
+          if [[ ${#recipients[@]} -ne 1 || ! ${recipients[0]} =~ ^age1pq1[0-9a-z]+$ ]]; then
+            echo 'Expected exactly one post-quantum age public recipient.' >&2
+            exit 1
+          fi
+          mkdir -p .data
+          node .github/scripts/mint-r2-import-session.mjs | \
+            env -u CF_ACCOUNT_ID -u R2_BUCKET_EDIT_API_KEY "$RUNNER_TEMP/elevation-age/age" \
+              -R "$recipient_file" -o .data/r2-import-session.age
+      - name: Upload the encrypted session
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: elevation-r2-import-session
+          path: .data/r2-import-session.age
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
