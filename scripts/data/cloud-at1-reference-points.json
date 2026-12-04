@@ -1,0 +1,281 @@
+{
+  "dataset": "at1",
+  "release": "at1-2025-v1",
+  "scope": "national",
+  "verticalDatum": "EPSG:9274",
+  "tileCount": 1300507,
+  "sourceRasterCount": 627,
+  "probes": [
+    {
+      "name": "Vienna Stephansplatz",
+      "latitude": 48.2082,
+      "longitude": 16.3738,
+      "tileX": 18727,
+      "tileY": 10971,
+      "elevation": 171.7,
+      "nativeElevation": 171.69784545898438,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2800000E4750000_tile_32768_32768.tif"
+    },
+    {
+      "name": "Bregenz",
+      "latitude": 47.503967,
+      "longitude": 9.74654,
+      "tileX": 16804,
+      "tileY": 10586,
+      "elevation": 397.82,
+      "nativeElevation": 397.81646728515625,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2700000E4300000_tile_0_32768.tif"
+    },
+    {
+      "name": "Innsbruck",
+      "latitude": 47.26556,
+      "longitude": 11.39417,
+      "tileX": 17291,
+      "tileY": 10486,
+      "elevation": 575.77,
+      "nativeElevation": 575.771240234375,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4400000_tile_16384_0.tif"
+    },
+    {
+      "name": "Salzburg",
+      "latitude": 47.798425,
+      "longitude": 13.046367,
+      "tileX": 17770,
+      "tileY": 10732,
+      "elevation": 422.97,
+      "nativeElevation": 422.9678649902344,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2700000E4500000_tile_49152_0.tif"
+    },
+    {
+      "name": "Linz",
+      "latitude": 48.305928,
+      "longitude": 14.286372,
+      "tileX": 18120,
+      "tileY": 10970,
+      "elevation": 259.36,
+      "nativeElevation": 259.36370849609375,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2800000E4600000_tile_32768_32768.tif"
+    },
+    {
+      "name": "St Pölten",
+      "latitude": 48.20507,
+      "longitude": 15.62291,
+      "tileX": 18510,
+      "tileY": 10952,
+      "elevation": 270.39,
+      "nativeElevation": 270.3883056640625,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2800000E4700000_tile_32768_32768.tif"
+    },
+    {
+      "name": "Graz",
+      "latitude": 47.070794,
+      "longitude": 15.438391,
+      "tileX": 18492,
+      "tileY": 10457,
+      "elevation": 350.2,
+      "nativeElevation": 350.1956481933594,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4700000_tile_32768_16384.tif"
+    },
+    {
+      "name": "Klagenfurt",
+      "latitude": 46.624722,
+      "longitude": 14.308056,
+      "tileX": 18168,
+      "tileY": 10241,
+      "elevation": 444.66,
+      "nativeElevation": 444.6590576171875,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2600000E4650000_tile_0_16384.tif"
+    },
+    {
+      "name": "Apetlon",
+      "latitude": 47.7348489,
+      "longitude": 16.863245,
+      "tileX": 18887,
+      "tileY": 10779,
+      "elevation": 115.6,
+      "nativeElevation": 115.60189056396484,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2750000E4800000_tile_32768_32768.tif"
+    },
+    {
+      "name": "Großglockner",
+      "latitude": 47.07451,
+      "longitude": 12.693953,
+      "tileX": 17678,
+      "tileY": 10414,
+      "elevation": 3796.45,
+      "nativeElevation": 3796.451904296875,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4500000_tile_16384_32768.tif"
+    },
+    {
+      "name": "Munich",
+      "latitude": 48.137154,
+      "longitude": 11.576124,
+      "tileX": 17337,
+      "tileY": 10865,
+      "elevation": null,
+      "error": {
+        "code": "NO_DATA"
+      }
+    },
+    {
+      "name": "Distributed tile 17872/10249",
+      "latitude": 46.67699451042887,
+      "longitude": 13.322414300951984,
+      "tileX": 17872,
+      "tileY": 10249,
+      "elevation": 1232.05,
+      "nativeElevation": 1232.045654296875,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2600000E4550000_tile_16384_16384.tif"
+    },
+    {
+      "name": "Distributed tile 17704/10323",
+      "latitude": 46.86329289578868,
+      "longitude": 12.770059766832432,
+      "tileX": 17704,
+      "tileY": 10323,
+      "elevation": 1711.75,
+      "nativeElevation": 1711.74951171875,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2600000E4500000_tile_16384_0.tif"
+    },
+    {
+      "name": "Distributed tile 18407/10375",
+      "latitude": 46.896659797960304,
+      "longitude": 15.135360349421445,
+      "tileX": 18407,
+      "tileY": 10375,
+      "elevation": 1156.87,
+      "nativeElevation": 1156.87158203125,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4700000_tile_0_32768.tif"
+    },
+    {
+      "name": "Distributed tile 18555/10418",
+      "latitude": 46.97070448157956,
+      "longitude": 15.641564386725932,
+      "tileX": 18555,
+      "tileY": 10418,
+      "elevation": 381.36,
+      "nativeElevation": 381.35504150390625,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4750000_tile_0_32768.tif"
+    },
+    {
+      "name": "Distributed tile 17611/10459",
+      "latitude": 47.18408528443482,
+      "longitude": 12.472945350764647,
+      "tileX": 17611,
+      "tileY": 10459,
+      "elevation": 1443.46,
+      "nativeElevation": 1443.456298828125,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4500000_tile_0_16384.tif"
+    },
+    {
+      "name": "Distributed tile 18716/10498",
+      "latitude": 47.1247926069922,
+      "longitude": 16.20293007230991,
+      "tileX": 18716,
+      "tileY": 10498,
+      "elevation": 276.33,
+      "nativeElevation": 276.33270263671875,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4750000_tile_32768_0.tif"
+    },
+    {
+      "name": "Distributed tile 18361/10539",
+      "latitude": 47.280859851430755,
+      "longitude": 15.017258153641643,
+      "tileX": 18361,
+      "tileY": 10539,
+      "elevation": 887.63,
+      "nativeElevation": 887.6290893554688,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2650000E4700000_tile_0_0.tif"
+    },
+    {
+      "name": "Distributed tile 17519/10584",
+      "latitude": 47.47861483826319,
+      "longitude": 12.174557352907453,
+      "tileX": 17519,
+      "tileY": 10584,
+      "elevation": 1003.15,
+      "nativeElevation": 1003.15185546875,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2700000E4450000_tile_32768_32768.tif"
+    },
+    {
+      "name": "Distributed tile 17859/10638",
+      "latitude": 47.573790140774,
+      "longitude": 13.335593356646918,
+      "tileX": 17859,
+      "tileY": 10638,
+      "elevation": 722.77,
+      "nativeElevation": 722.7696533203125,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2700000E4550000_tile_16384_16384.tif"
+    },
+    {
+      "name": "Distributed tile 17942/10707",
+      "latitude": 47.723566179317636,
+      "longitude": 13.62871516042298,
+      "tileX": 17942,
+      "tileY": 10707,
+      "elevation": 612.56,
+      "nativeElevation": 612.5645751953125,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2700000E4550000_tile_32768_0.tif"
+    },
+    {
+      "name": "Distributed tile 18660/10781",
+      "latitude": 47.785010079265504,
+      "longitude": 16.090717553965895,
+      "tileX": 18660,
+      "tileY": 10781,
+      "elevation": 350.52,
+      "nativeElevation": 350.51898193359375,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2750000E4750000_tile_16384_32768.tif"
+    },
+    {
+      "name": "Distributed tile 18300/10847",
+      "latitude": 47.99806226105822,
+      "longitude": 14.878008751285458,
+      "tileX": 18300,
+      "tileY": 10847,
+      "elevation": 641.49,
+      "nativeElevation": 641.4854125976562,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2750000E4650000_tile_32768_16384.tif"
+    },
+    {
+      "name": "Distributed tile 18620/10911",
+      "latitude": 48.09086264685763,
+      "longitude": 15.989486151687919,
+      "tileX": 18620,
+      "tileY": 10911,
+      "elevation": 424.33,
+      "nativeElevation": 424.33013916015625,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2750000E4750000_tile_16384_0.tif"
+    },
+    {
+      "name": "Distributed tile 18097/10983",
+      "latitude": 48.33939893573453,
+      "longitude": 14.208785155660504,
+      "tileX": 18097,
+      "tileY": 10983,
+      "elevation": 461.4,
+      "nativeElevation": 461.4044494628906,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2800000E4600000_tile_32768_32768.tif"
+    },
+    {
+      "name": "Distributed tile 17907/11063",
+      "latitude": 48.546404535031634,
+      "longitude": 13.566590900517044,
+      "tileX": 17907,
+      "tileY": 11063,
+      "elevation": 488.98,
+      "nativeElevation": 488.9842834472656,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2800000E4550000_tile_32768_16384.tif"
+    },
+    {
+      "name": "Distributed tile 18835/11167",
+      "latitude": 48.635072533108385,
+      "longitude": 16.804449620065377,
+      "tileX": 18835,
+      "tileY": 11167,
+      "elevation": 231.89,
+      "nativeElevation": 231.8850860595703,
+      "sourceRaster": "files/ALS_DTM_CRS3035RES50000mN2850000E4800000_tile_16384_32768.tif"
+    }
+  ]
+}
