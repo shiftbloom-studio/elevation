@@ -42,6 +42,8 @@ npm audit --audit-level=moderate
 
 Use a Workers Paid account with an active `shiftbloom.studio` zone. The Worker `elevation`, the private R2 bucket `elevation-at` and the custom domain `elevation.shiftbloom.studio` are provisioned in the account. Configure an `rclone` S3 remote named `elevation` with an R2 API token scoped to that bucket. The read-only lookup path uses an R2 binding, with no public bucket URL or S3 credentials in the Worker.
 
+Run the **Deploy Elevation** GitHub Actions workflow on `main` to deploy with the repository's scoped credentials. Select `sample` to start the service with the Vienna sample while the Austria-wide import is being prepared. Select `national` once the importer has published the complete release to R2. The workflow verifies a live point lookup and batch at the custom domain.
+
 Wrangler authenticates with an account API token scoped to the `elevation` Worker, since `wrangler login` does not support Worker-scoped permissions. Keep both values out of the repository. The custom domain is managed in the Cloudflare dashboard, so `wrangler.jsonc` has no `routes` and a deploy leaves the domain unchanged.
 
 ```sh
