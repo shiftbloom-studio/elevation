@@ -3,6 +3,7 @@ import { handleApi } from './api.ts';
 import { R2TerrainStorage } from './storage.ts';
 
 interface Env {
+  ASSETS: Fetcher;
   TERRAIN: R2Bucket;
   DATASET_RELEASE: string;
   API_RATE: RateLimit;
@@ -28,15 +29,40 @@ function requesterKey(request: Request): string {
   }
 }
 
+
+async function servePage(request: Request, assets: Fetcher): Promise<Response> {
+  // Fetch a fresh representation even if the browser supplies a validator or a range.
+  if (request.method !== 'GET' && request.method !== 'HEAD') return assets.fetch(request);
+  const headers = new Headers(request.headers);
+  for (const header of ['If-None-Match', 'If-Modified-Since', 'If-Range', 'Range']) headers.delete(header);
+  const asset = await assets.fetch(new Request(request, { headers, redirect: 'manual' }));
+  if (asset.status !== 200 || !asset.headers.get('Content-Type')?.startsWith('text/html')) return asset;
+
+  const response = new Response(asset.body, asset);
+  const policy = response.headers.get('Content-Security-Policy');
+  if (policy) {
+    // Cloudflare copies this nonce onto the Precursor scripts it injects into the HTML.
+    const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+    response.headers.set('Content-Security-Policy', policy.replace(/(^|;)\s*script-src\s+[^;]*/, `$& 'nonce-${nonce}'`));
+  }
+  response.headers.set('Cache-Control', 'no-store');
+  response.headers.delete('ETag');
+  response.headers.delete('Last-Modified');
+  return response;
+}
+
 export default {
   fetch(request, env, context) {
+    const { pathname, origin } = new URL(request.url);
+    if (pathname === '/' || pathname === '/index.html') return servePage(request, env.ASSETS);
+
     const key = requesterKey(request);
     return handleApi(request, {
       dataset: () => {
         if (dataset?.release !== env.DATASET_RELEASE) dataset = new TerrainDataset(env.DATASET_RELEASE);
         return dataset;
       },
-      storage: new R2TerrainStorage(env.TERRAIN, new URL(request.url).origin, context),
+      storage: new R2TerrainStorage(env.TERRAIN, origin, context),
       allow: async (count) => (await env.API_RATE.limit({ key, delta: 2 + count })).success,
     });
   },
