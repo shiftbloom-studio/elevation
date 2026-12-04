@@ -51,17 +51,24 @@ jobs:
           if (!/^[\da-f]{32}$/.test(CLOUDFLARE_ACCOUNT_ID) || !CLOUDFLARE_API_TOKEN) {
             throw new Error('Missing scoped Worker credentials.');
           }
-          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/elevation/settings`, {
+          const worker = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/elevation`;
+          const controlPlane = (path) => fetch(`${worker}${path}`, {
             headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`, Accept: 'application/json' },
             redirect: 'error', signal: AbortSignal.timeout(10_000),
           });
+          const response = await controlPlane('/settings');
           if (!response.ok) throw new Error(`Could not read Worker settings (HTTP ${response.status}).`);
           const { success, result } = await response.json();
           if (success !== true || !Array.isArray(result?.bindings)) throw new Error('Worker settings did not contain a binding list.');
           const binding = result.bindings.find((entry) => entry.name === 'DATASET_RELEASE');
-          const bootstrap = !binding && !result.bindings.some((entry) => entry.name === 'TERRAIN');
           const activeSample = binding?.type === 'plain_text' && binding.text === DATASET_RELEASE;
-          if (!bootstrap && !activeSample) throw new Error('Sample activation requires the bootstrap Worker or an active sample.');
+          if (!activeSample) {
+            const deployed = await controlPlane('/content/v2');
+            if (!deployed.ok) throw new Error(`Could not read the deployed Worker (HTTP ${deployed.status}).`);
+            const script = await deployed.text();
+            const bootstrap = script.includes('Elevation is not deployed yet.') && !script.includes('DATA_UNAVAILABLE');
+            if (!bootstrap) throw new Error('Sample activation requires the bootstrap Worker or an active sample.');
+          }
           JS
       - name: Install rclone
         run: |
