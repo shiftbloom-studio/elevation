@@ -3,7 +3,7 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import math
@@ -16,6 +16,7 @@ from botocore.session import Session
 import rasterio
 from rasterio.windows import Window
 
+from ahn5_reference import ahn5_reference
 from packed_raster import FIXED_HEADER, TILE_SIZE, download_archive_member, pack_blocks, put_immutable, r2_client, read_remote
 from projected_import import archive_rows, sheet_metadata
 from r2_release import ReleaseError
@@ -105,6 +106,19 @@ def upload_window(client, raster, window, layout, archive, row, member, release,
     return [record, size]
 
 
+@contextmanager
+def regional_sample_mask(raster, source):
+    if source == "rw":
+        with rwanda_reference() as original:
+            alignment = validate_rwanda_alignment(raster, original)
+            yield lambda samples, stripe: rwanda_window_mask(samples, original, stripe, alignment)
+    elif source == "nlahn5lowresfilled":
+        with ahn5_reference(raster) as mask:
+            yield mask
+    else:
+        yield None
+
+
 def import_tiff(client, archive, entry, ordinal, row):
     name, offset, size = row
     # These audited 1 m sheets lie entirely within equal or finer existing coverage.
@@ -117,7 +131,7 @@ def import_tiff(client, archive, entry, ordinal, row):
         source = Path(directory) / "native.tif"
         output = Path(directory) / "window.g30"
         download_archive_member(client, archive, name, offset, size, source)
-        with rasterio.open(source) as raster, (rwanda_reference() if archive.name == "rw" else nullcontext()) as reference:
+        with rasterio.open(source) as raster, regional_sample_mask(raster, archive.name) as sample_mask:
             native = raster_layout(raster, entry)
             code, projection, _, _, resolution, _, _, _ = native
             if resolution >= 30:
@@ -126,10 +140,6 @@ def import_tiff(client, archive, entry, ordinal, row):
             if resolution <= 0 or math.ceil(raster.width / WINDOW_SIZE) * math.ceil(raster.height / WINDOW_SIZE) > MEMBER_STRIDE:
                 raise ReleaseError(f"Unsupported source grid size or resolution for {archive.name}/{name}.")
             packed = []
-            sample_mask = None
-            if reference is not None:
-                aligned = validate_rwanda_alignment(raster, reference)
-                sample_mask = lambda samples, stripe: rwanda_window_mask(samples, reference, stripe, aligned)
             for index, window in enumerate(windows(raster.width, raster.height)):
                 stored = upload_window(
                     client, raster, window, native, archive, row, ordinal * MEMBER_STRIDE + index,

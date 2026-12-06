@@ -29,6 +29,7 @@ class Archive:
     etag: str
     mirror_etag: str | None = None
     use_mirror: bool = True
+    sha256: str | None = None
 
     @property
     def key(self):
@@ -51,6 +52,13 @@ class Archive:
     @property
     def md5_metadata(self):
         return base64.b64encode(bytes.fromhex(self.md5)).decode("ascii")
+
+    @property
+    def object_metadata(self):
+        metadata = {"md5chksum": self.md5_metadata}
+        if self.sha256:
+            metadata["sha256"] = self.sha256
+        return metadata
 
 
 GLO30 = Archive(
@@ -107,7 +115,10 @@ def regional_archive(entry):
     source = entry["source"]
     if entry.get("hold"):
         raise TransferError(f"{source}: {entry['hold']}")
-    return Archive(source, entry["size"], entry["md5"], entry["tiffCount"], entry["etag"], entry.get("mirrorEtag"), "mirrorEtag" in entry)
+    return Archive(
+        source, entry["size"], entry["md5"], entry["tiffCount"], entry["etag"], entry.get("mirrorEtag"),
+        "mirrorEtag" in entry, entry.get("sha256"),
+    )
 
 
 def pax_fields(data):
@@ -279,6 +290,7 @@ def archive_parts(archive, read_part, part_bytes, workers):
     part_count = math.ceil(archive.size / part_bytes)
     ranges = iter(enumerate(range(0, archive.size, part_bytes), start=1))
     full_hash = md5()
+    full_sha256 = hashlib.sha256() if archive.sha256 else None
     parts_hash = md5()
     parts = []
     index = TarIndex(archive)
@@ -300,6 +312,8 @@ def archive_parts(archive, read_part, part_bytes, workers):
             body, etag, part_digest = job.result()
             # Retain only the bounded window and hash bytes in original archive order.
             full_hash.update(body)
+            if full_sha256 is not None:
+                full_sha256.update(body)
             index.feed(body)
             if etag:
                 parts_hash.update(part_digest)
@@ -311,8 +325,11 @@ def archive_parts(archive, read_part, part_bytes, workers):
                 speed = completed_mib / max(time.monotonic() - started, 0.001)
                 print(f"Verified {number}/{part_count} archive parts ({speed:.1f} MiB/s).", flush=True)
 
-    if full_hash.hexdigest() != archive.md5:
-        raise TransferError("The complete source does not match the pinned Mapterhorn archive MD5.")
+    checksum = full_hash.hexdigest()
+    if checksum != archive.md5:
+        raise TransferError(f"Mapterhorn {archive.name} MD5 differs from its pin: received {checksum}, expected {archive.md5}.")
+    if full_sha256 is not None and full_sha256.hexdigest() != archive.sha256:
+        raise TransferError(f"Mapterhorn {archive.name} SHA-256 differs from its verified snapshot.")
     return parts, f'"{parts_hash.hexdigest()}-{part_count}"', index.finish()
 
 
@@ -327,7 +344,7 @@ def object_head(client, client_error, key):
 
 def verify_metadata(archive, head, expected_etag):
     if (head.get("ContentLength") != archive.size or head.get("ETag") != expected_etag
-            or head.get("Metadata", {}).get("md5chksum") != archive.md5_metadata):
+            or any(head.get("Metadata", {}).get(key) != value for key, value in archive.object_metadata.items())):
         raise TransferError("The R2 archive has unexpected length, ETag or checksum metadata.")
 
 
@@ -408,7 +425,7 @@ def transfer(client, client_error, archive, part_bytes, workers):
 
 def upload_archive(client, archive, part_bytes, workers):
     entry = client.create_multipart_upload(
-        Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata={"md5chksum": archive.md5_metadata},
+        Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata=archive.object_metadata,
     )
     upload_id = entry["UploadId"]
     completed = False

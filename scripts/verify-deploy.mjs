@@ -140,6 +140,7 @@ function verifyFinerRegional(result, location, previousResolution, regionalSourc
 async function verifyRegionalLookups(request, regionalSources) {
   // Samples read at native cell centers from original Mapterhorn archive members.
   const checks = [
+    { sourceId: 'aalv', latitude: 56.8953318158, longitude: 24.619949775, elevation: 41.48, resolution: 20, horizontalCrs: 'EPSG:3059' },
     { sourceId: 'aatw', latitude: 23.5992281325, longitude: 121.0129343043, elevation: 1434.74, resolution: 20 },
     { sourceId: 'at10', latitude: 46.5110157204, longitude: 14.8201204402, elevation: 1081.93, resolution: 10, horizontalCrs: 'EPSG:31287' },
     { sourceId: 'atburgenland', latitude: 47.7965640204, longitude: 17.0748042328, elevation: 118.72, resolution: 5 },
@@ -147,8 +148,24 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'ptmadeira', latitude: 32.7533456963, longitude: -16.9598329256, elevation: 1099.90, resolution: 10, horizontalCrs: 'EPSG:3061' },
     { sourceId: 'rw', latitude: -1.9430526496, longitude: 29.8725734519, elevation: 1608, resolution: 10, horizontalCrs: 'EPSG:3857' },
     { sourceId: 'nlcaribischa', latitude: 17.6320099698, longitude: -63.2347894356, elevation: 577.93, resolution: 0.5, horizontalCrs: 'EPSG:32620' },
+    { sourceId: 'nlcaribischc', latitude: 12.2984100758, longitude: -68.3722436192, elevation: 10.74, resolution: 0.5, horizontalCrs: 'EPSG:32618' },
+    { sourceId: 'nlahn5lowresfilled', latitude: 53.4052333944, longitude: 5.3825848063, elevation: 3.38, resolution: 5, horizontalCrs: 'EPSG:28992' },
+    { sourceId: 'frrgealti1mayotte', latitude: -12.8495491771, longitude: 45.096768522, elevation: -0.67, resolution: 1, horizontalCrs: 'EPSG:4471' },
     { sourceId: 'frrgealti1stpm', latitude: 47.1361425519, longitude: -56.3472423463, elevation: 118.38, resolution: 1, horizontalCrs: 'EPSG:4467' },
+    { sourceId: 'au5a', latitude: -12.2008395749, longitude: 96.8603473756, elevation: 2.19, resolution: 5, horizontalCrs: 'EPSG:6737' },
     { sourceId: 'au5b', latitude: -10.4931195618, longitude: 105.6260036086, elevation: 198.99, resolution: 5, horizontalCrs: 'EPSG:28348' },
+    { sourceId: 'au5d', latitude: -33.8383412715, longitude: 121.835572168, elevation: 1.25, resolution: 5, horizontalCrs: 'EPSG:28351' },
+    { sourceId: 'au5e', latitude: -12.6047290545, longitude: 130.9366648414, elevation: -0.81, resolution: 5, horizontalCrs: 'EPSG:28352' },
+    { sourceId: 'au5f', latitude: -12.2225258207, longitude: 132.3282823708, elevation: 2.88, resolution: 5, horizontalCrs: 'EPSG:28353' },
+    { sourceId: 'cy', latitude: 34.9704334734, longitude: 32.4661095686, elevation: 213.15, resolution: 1, horizontalCrs: 'EPSG:4258' },
+    { sourceId: 'cz', latitude: 50.0755085657, longitude: 14.4378066598, elevation: 247.58, resolution: 5, horizontalCrs: 'EPSG:3045' },
+    { sourceId: 'dk', latitude: 56.7309702187, longitude: 8.6322683809, elevation: 14.79, resolution: 0.4, horizontalCrs: 'EPSG:25832' },
+    { sourceId: 'es5d', latitude: 28.5169672195, longitude: -13.9749842484, elevation: 409.86, resolution: 5, horizontalCrs: 'EPSG:25828' },
+    { sourceId: 'itsardegnaurban', latitude: 40.854015703, longitude: 8.9573776771, elevation: 128.48, resolution: 1, horizontalCrs: 'EPSG:32632' },
+    { sourceId: 'pl5', latitude: 52.8106192229, longitude: 20.0857444447, elevation: 108.91, resolution: 5, horizontalCrs: 'EPSG:2180' },
+    { sourceId: 'pt', latitude: 38.1318232949, longitude: -7.7624189192, elevation: 149.08, resolution: 0.5, horizontalCrs: 'EPSG:3763' },
+    // Both 2013 and 2020 USGS rasters cover this point. The 2020 survey takes priority.
+    { sourceId: 'us1fb', latitude: 39.7631695, longitude: -104.9835772, elevation: 1581.80, resolution: 1, horizontalCrs: 'EPSG:26913' },
     { sourceId: 'atkaernten', latitude: 46.9721017671, longitude: 12.9219635303, elevation: 1844.35, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
     { sourceId: 'atoberoesterreich', latitude: 48.1026479296, longitude: 12.8038691306, elevation: 502.67, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
     { sourceId: 'atsalzburg', latitude: 47.1938382981, longitude: 12.3924004868, elevation: 2455.42, resolution: 0.5, horizontalCrs: 'EPSG:31258' },
@@ -156,23 +173,26 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
   ].filter(({ sourceId }) => regionalSources.has(sourceId));
-  if (!checks.length) return;
-  const response = await request('/api/elevation', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ locations: checks.map(({ latitude, longitude }) => ({ latitude, longitude })) }),
-  });
-  assert.equal(response.status, 200, 'Regional batch lookup failed.');
-  assert.equal(response.headers.get('Cache-Control'), 'no-store');
-  const { results } = await response.json();
-  assert.equal(results.length, checks.length);
-  for (const [index, { sourceId, latitude, longitude, elevation, resolution, horizontalCrs }] of checks.entries()) {
-    const result = results[index];
-    if (result.sourceId !== sourceId && verifyFinerRegional(result, { latitude, longitude }, resolution, regionalSources)) continue;
-    verifyRegionalResult(result, { latitude, longitude }, regionalSources);
-    verifyDataset(result, { sourceId, resolution });
-    if (horizontalCrs) assert.equal(result.horizontalCrs, horizontalCrs);
-    checkElevation(result, elevation, 0.02);
-    console.log(`Verified ${sourceId} at ${result.elevation} m (regional ${resolution} m grid, ${result.verticalDatum}).`);
+  const sampleBatchSize = 16;
+  for (let start = 0; start < checks.length; start += sampleBatchSize) {
+    const batch = checks.slice(start, start + sampleBatchSize);
+    const response = await request('/api/elevation', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locations: batch.map(({ latitude, longitude }) => ({ latitude, longitude })) }),
+    });
+    assert.equal(response.status, 200, 'Regional batch lookup failed.');
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const { results } = await response.json();
+    assert.equal(results.length, batch.length);
+    for (const [index, { sourceId, latitude, longitude, elevation, resolution, horizontalCrs }] of batch.entries()) {
+      const result = results[index];
+      if (result.sourceId !== sourceId && verifyFinerRegional(result, { latitude, longitude }, resolution, regionalSources)) continue;
+      verifyRegionalResult(result, { latitude, longitude }, regionalSources);
+      verifyDataset(result, { sourceId, resolution });
+      if (horizontalCrs) assert.equal(result.horizontalCrs, horizontalCrs);
+      checkElevation(result, elevation, 0.02);
+      console.log(`Verified ${sourceId} at ${result.elevation} m (regional ${resolution} m grid, ${result.verticalDatum}).`);
+    }
   }
   if (regionalSources.has('rw')) {
     // At this inland point, the Rwanda product borrows Copernicus cells.
@@ -183,6 +203,21 @@ async function verifyRegionalLookups(request, regionalSources) {
     verifyDataset(result, { ...globalDataset, ...location, unit: 'm' });
     assert.ok(Number.isFinite(result.elevation));
     console.log(`Verified GLO-30 fallback at the Rwanda provenance-mask gap at ${result.elevation} m.`);
+  }
+  if (regionalSources.has('nlahn5lowresfilled')) {
+    // This Mapterhorn cell is outside the original AHN5 coverage.
+    const location = { latitude: 53.4186905624, longitude: 5.3170829069 };
+    const response = await request(`/api/elevation?lat=${location.latitude}&lon=${location.longitude}`);
+    const result = await response.json();
+    if (response.status === 404) {
+      assert.equal(result.error?.code, 'NO_DATA');
+      console.log('Verified NO_DATA at the masked AHN5 fill pixel.');
+    } else {
+      assert.equal(response.status, 200, 'AHN5 provenance fallback lookup failed.');
+      verifyDataset(result, { ...globalDataset, ...location, unit: 'm' });
+      assert.ok(Number.isFinite(result.elevation));
+      console.log(`Verified GLO-30 fallback at the masked AHN5 fill pixel at ${result.elevation} m.`);
+    }
   }
 }
 

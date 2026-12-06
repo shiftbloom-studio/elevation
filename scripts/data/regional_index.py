@@ -12,7 +12,7 @@ import re
 
 from packed_raster import put_immutable, read_remote
 from r2_release import MANIFEST_MAX_BYTES, ReleaseError
-from regional_grid import reviewed_projection
+from regional_grid import RESOLUTION_CORRECTIONS, reviewed_projection
 from regional_sources import raster_release
 from transfer_glo30_archive import BUCKET
 
@@ -69,7 +69,7 @@ def resolution_key(value):
     return re.sub(r"e-0+", "e-", str(value))
 
 
-def load_descriptors(client, entries):
+def load_descriptors(client, entries, ground_resolution=True):
     if not 1 <= len(entries) <= 256:
         raise ReleaseError("Select 1–256 completed regional Mapterhorn sources.")
 
@@ -100,7 +100,9 @@ def load_descriptors(client, entries):
         resolutions = layer.get("resolutions", [layer["resolution"]])
         if not isinstance(resolutions, list) or not 1 <= len(resolutions) <= 32 or not all(map(valid_resolution, resolutions)):
             raise ReleaseError(f"Invalid resolution levels in the regional source descriptor for {source}.")
-        layers.append(layer)
+        corrected = RESOLUTION_CORRECTIONS.get(source, {}) if ground_resolution else {}
+        published_resolutions = sorted({corrected.get(resolution, resolution) for resolution in resolutions})
+        layers.append({**layer, "resolution": min(published_resolutions), "resolutions": published_resolutions} if corrected else layer)
 
         source_projections = descriptor.get("projections")
         if not isinstance(source_projections, dict) or not source_projections:
@@ -135,7 +137,7 @@ def load_descriptors(client, entries):
             bins[south, west].append((layer, resolutions, key))
             bit = (south + 90) * WORLD_COLUMNS + west + 180
             # A source bin can mix resolutions. The raster tuples apply their exact resolution inside it.
-            for resolution in resolutions:
+            for resolution in published_resolutions:
                 level = resolution_key(resolution)
                 if level not in coverage:
                     coverage[level] = bytearray(WORLD_COLUMNS * WORLD_ROWS // 8)
@@ -155,6 +157,8 @@ def load_descriptors(client, entries):
         "coverage": {resolution: base64.b64encode(bitmap).decode("ascii") for resolution, bitmap in coverage.items()},
         "tileCount": tile_count, "packedBytes": packed_bytes,
     }
+    if ground_resolution:
+        manifest["resolutionBasis"] = "ground-v1"
     return bins, manifest
 
 
@@ -209,7 +213,11 @@ def publish_bin(client, release, degree, selected):
             if not valid_raster(record, layer, resolutions) or record[1] in seen:
                 raise ReleaseError(f"Invalid or duplicate regional raster record at {source_key}.")
             seen.add(record[1])
-        records.extend(source_records)
+            correction = RESOLUTION_CORRECTIONS.get(layer["id"], {})
+            resolution = record[13] if len(record) > 13 and record[13] is not None else layer["resolution"]
+            if resolution in correction:
+                record = [*record[:13], *([None] * max(0, 13 - len(record))), correction[resolution], *record[14:]]
+            records.append(record)
     records.sort(key=lambda record: (record[0], record[1]))
 
     if len(records) <= DIRECT_RECORD_LIMIT:
@@ -278,7 +286,10 @@ def verify_region(client, release, all_entries):
         or len(set(sources)) != len(sources)
     ):
         raise ReleaseError("The regional release manifest has an invalid source inventory.")
-    bins, expected = load_descriptors(client, {source: all_entries[source] for source in sources})
+    basis = manifest.get("resolutionBasis")
+    if basis is not None and basis != "ground-v1":
+        raise ReleaseError("The regional release has an unsupported resolution basis.")
+    bins, expected = load_descriptors(client, {source: all_entries[source] for source in sources}, ground_resolution=basis is not None)
     expected.update(release=release, indexCount=verify_index_inventory(client, release, bins))
     if manifest != expected:
         raise ReleaseError("The regional release manifest does not match the verified source and index inventories.")
