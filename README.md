@@ -1,6 +1,6 @@
 # Elevation by shiftbloom studio.
 
-An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for an elevation in metres. The API prefers the finest available raster at each point. The regional terrain models include 1 m data for Austria and Germany, 25 cm data for Baden-Württemberg, and 10 m USGS 3DEP data. The nominal 30 m Copernicus GLO-30 surface model fills gaps in regional coverage.
+An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for an elevation in metres. The API prefers the finest available raster at each point. The regional terrain models include 1 m data for Austria and Germany, 25 cm data for Baden-Württemberg, and 10 m data from USGS 3DEP and ÍslandsDEM. The nominal 30 m Copernicus GLO-30 surface model fills gaps in regional coverage.
 
 **Production target** · [elevation.shiftbloom.studio/api](https://elevation.shiftbloom.studio/api)
 
@@ -67,6 +67,8 @@ The global release combines Mapterhorn's original GLO-30 archive with OpenTopogr
 The USGS 3DEP release combines Mapterhorn's archived 1/3-arcsecond bare-earth grid with 56 directly sourced USGS degrees in Alaska. Results use NAVD88 (EPSG:5703) in the contiguous USA. `source-defined` identifies 3DEP values outside that region whose vertical reference is absent from the source GeoTIFF. [USGS 3DEP catalogue](https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3) · [USGS coordinate and height references](https://www.usgs.gov/faqs/what-projection-horizontal-datum-vertical-datum-and-resolution-a-usgs-digital-elevation-model)
 
 The German release uses Mapterhorn's original terrain archives from all 16 states, including the 25 cm terrain model for Baden-Württemberg. Each result identifies the state source and its vertical datum. Source heights and native UTM grids are preserved. [Mapterhorn source catalogue](https://mapterhorn.com/attribution/)
+
+The Iceland release uses Mapterhorn's 10 m ÍslandsDEM v1.0 with the native ISN2016 Lambert grid (EPSG:8088) and the ISH2004 height reference (EPSG:8089). The Worker uses GLO-30 for points beyond the Iceland raster or in its NoData areas. [ÍslandsDEM source catalogue](https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361)
 
 The lookup core depends on a small storage interface. The Worker reads immutable, versioned Float32 blocks from private R2, uses a bounded isolate cache and a per-location Cloudflare cache, and groups batch points that share a block. It caps concurrent block reads in each request. The browser uses MapLibre GL with OpenFreeMap and makes API calls directly to the Worker. Cloudflare's static assets runtime delivers the application files. The core and file format can be reused by a future self-hosted server or npm package.
 
