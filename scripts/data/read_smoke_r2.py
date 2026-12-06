@@ -1,0 +1,53 @@
+"""Read a bounded private R2 range for the Worker deployment check."""
+
+from contextlib import closing
+import os
+import sys
+
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+from botocore.session import Session
+
+from r2_release import MANIFEST_MAX_BYTES, ReleaseError
+from transfer_glo30_archive import BUCKET
+
+
+def main():
+    operation, key, *range_arguments = sys.argv[1:]
+    client = Session().create_client(
+        "s3", region_name="auto", endpoint_url=os.environ["ELEVATION_R2_ENDPOINT"],
+        aws_access_key_id=os.environ["ELEVATION_R2_ACCESS_KEY_ID"],
+        aws_secret_access_key=os.environ["ELEVATION_R2_SECRET_ACCESS_KEY"],
+        config=Config(
+            connect_timeout=7, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 3},
+            s3={"addressing_style": "path"},
+            request_checksum_calculation="when_required", response_checksum_validation="when_required",
+        ),
+    )
+    if operation == "stat":
+        print(client.head_object(Bucket=BUCKET, Key=key)["ContentLength"])
+        return
+
+    start, count, size = map(int, range_arguments)
+    if operation != "range" or not 1 <= count <= MANIFEST_MAX_BYTES or not 0 <= start <= size - count:
+        raise ReleaseError("Invalid smoke-test range.")
+    interval = f"{start}-{start + count - 1}"
+    result = client.get_object(Bucket=BUCKET, Key=key, Range=f"bytes={interval}")
+    with closing(result["Body"]) as body:
+        if result.get("ContentRange") != f"bytes {interval}/{size}" or result["ContentLength"] != count:
+            raise ReleaseError("Unexpected R2 range response.")
+        data = body.read(count + 1)
+    if len(data) != count:
+        raise ReleaseError("Incomplete R2 range response.")
+    sys.stdout.buffer.write(data)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ClientError as error:
+        sys.exit(f"R2 {error.operation_name} returned HTTP {error.response['ResponseMetadata']['HTTPStatusCode']}.")
+    except (BotoCoreError, OSError) as error:
+        sys.exit(f"R2 request failed with {type(error).__name__}.")
+    except ReleaseError as error:
+        sys.exit(str(error))

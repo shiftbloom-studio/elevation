@@ -187,7 +187,6 @@ jobs:
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
         run: python scripts/data/r2_release.py "$DATASET_SCOPE"
       - name: Verify the selected R2 overlay releases
-        if: env.GLOBAL_DATASET_RELEASE != '' || env.US_DATASET_RELEASE != '' || env.DE_DATASET_RELEASE != '' || env.IS_DATASET_RELEASE != ''
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
@@ -214,9 +213,15 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          from r2_release import rclone_environment
+          from r2_release import r2_credentials
 
-          environment = rclone_environment()
+          endpoint, access_key, secret_key = r2_credentials()
+          environment = {
+              'PATH': os.environ['PATH'],
+              'ELEVATION_R2_ENDPOINT': endpoint,
+              'ELEVATION_R2_ACCESS_KEY_ID': access_key,
+              'ELEVATION_R2_SECRET_ACCESS_KEY': secret_key,
+          }
           for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE', 'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE', 'ELEVATION_ORIGIN'):
               if name in os.environ:
                   environment[name] = os.environ[name]

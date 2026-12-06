@@ -213,9 +213,16 @@ async function verifyLookups(request) {
   }
 }
 
-async function rclone(...args) {
-  const { stdout } = await command('rclone', args, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_100_000 });
-  return stdout;
+async function readR2(operation, key, ...range) {
+  try {
+    const args = ['scripts/data/read_smoke_r2.py', operation, key, ...range.map(String)];
+    const { stdout } = await command('python', args, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_100_000 });
+    return stdout;
+  } catch (error) {
+    const detail = error.stderr?.toString().trim() || (error.killed ? 'Command timed out.' : 'Command failed.');
+    console.error(`R2 smoke test ${operation} failed for ${key}: ${detail}`);
+    throw error;
+  }
 }
 
 async function verifyPrivateRaster() {
@@ -225,17 +232,16 @@ async function verifyPrivateRaster() {
     async get(key, options) {
       assert.match(key, /^[a-z0-9][a-z0-9/_.-]+$/);
       assert.ok(Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`)));
-      const path = `elevation:elevation-at/${key}`;
       if (!sizes.has(key)) {
-        const stat = JSON.parse(await rclone('lsjson', '--stat', path));
-        assert.ok(!stat.IsDir && Number.isSafeInteger(stat.Size) && stat.Size > 0, `Missing R2 object ${key}.`);
-        sizes.set(key, stat.Size);
+        const size = Number((await readR2('stat', key)).toString().trim());
+        assert.ok(Number.isSafeInteger(size) && size > 0, `Missing R2 object ${key}.`);
+        sizes.set(key, size);
       }
       const size = sizes.get(key);
       const { offset, length } = options?.range ?? { offset: 0, length: size };
       const count = Math.min(length, size - offset);
       assert.ok(count > 0 && count <= 1_000_000, `Invalid smoke test range for ${key}.`);
-      const bytes = await rclone('cat', '--offset', String(offset), '--count', String(count), path);
+      const bytes = await readR2('range', key, offset, count, size);
       assert.equal(bytes.byteLength, count);
       return { size, body: new Blob([bytes]).stream() };
     },
