@@ -41,6 +41,17 @@ via Mapterhorn. Consult the IGN product pages for the source update dates.
 https://geoservices.ign.fr/rgealti
 https://geoservices.ign.fr/lidarhd
 
+Rwanda: modified Rwanda DEM from Rwanda Land Authority and WASAC, via
+Mapterhorn. Elevation checks cells against the original Rwanda DEM from
+UNDP GeoHub and retains values that match the original.
+https://github.com/WASAC/rwanda-dem
+https://geohub.data.undp.org/data/00d5add9be37e465398b081683c3ec03
+
+Great Britain coordinates: OSTN15 © Ordnance Survey, BSD 2-Clause,
+distributed in PROJ-data. Elevation repackages the offsets for range access.
+https://cdn.proj.org/uk_os_OSTN15_NTv2_OSGBtoETRS.tif
+https://www.ordnancesurvey.co.uk/geodesy-positioning/coordinate-transformations/resources
+
 Germany terrain from the following state surveying authorities, via Mapterhorn.
 Elevation repackages the original float samples and preserves their source grids.
 https://mapterhorn.com/attribution/

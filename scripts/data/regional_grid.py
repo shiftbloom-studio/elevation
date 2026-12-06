@@ -105,20 +105,20 @@ def source_projection(wkt):
     return epsg, metadata, horizontal, vertical, Transformer.from_crs(horizontal, WGS84, always_xy=True)
 
 
-def window_envelope(transform, width, height, to_wgs84):
+def window_envelope(transform, width, height, to_wgs84, padding=PAD_DEGREES):
     corners = [transform * corner for corner in ((0, 0), (0, height), (width, 0), (width, height))]
     xs, ys = zip(*corners)
     west, south, east, north = to_wgs84.transform_bounds(min(xs), min(ys), max(xs), max(ys), densify_pts=21)
     if not all(map(math.isfinite, (west, south, east, north))) or west == east or south >= north:
         raise ReleaseError("Could not derive the source raster's geographic footprint.")
     if west > east:
-        west = max(-180.0, west - PAD_DEGREES)
-        east = min(180.0, east + PAD_DEGREES)
+        west = max(-180.0, west - padding)
+        east = min(180.0, east + padding)
         if west <= east:
             west, east = -180.0, 180.0
     else:
-        west, east = max(-180.0, west - PAD_DEGREES), min(180.0, east + PAD_DEGREES)
-    return [round(value, 9) for value in (west, max(-90.0, south - PAD_DEGREES), east, min(90.0, north + PAD_DEGREES))]
+        west, east = max(-180.0, west - padding), min(180.0, east + padding)
+    return [round(value, 9) for value in (west, max(-90.0, south - padding), east, min(90.0, north + padding))]
 
 
 def native_resolution(raster, horizontal, to_wgs84, nominal):

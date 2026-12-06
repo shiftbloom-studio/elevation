@@ -2,6 +2,8 @@ import { readBytes } from '../core/bytes.ts';
 import { MANIFEST_MAX_BYTES, TILE_BYTES, TILE_MAX_COMPRESSED_BYTES } from '../core/terrain.ts';
 import type { TerrainStorage, TileRange } from '../core/terrain.ts';
 
+const terrainRangeLimit = 64 * 1024;
+
 async function decodeTile(bytes: Uint8Array<ArrayBuffer>): Promise<DataView> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
   const decoded = await readBytes(stream, TILE_BYTES);
@@ -39,11 +41,26 @@ export class R2TerrainStorage implements TerrainStorage {
   }
 
   async readHeader(key: string, length: number): Promise<{ header: DataView; size: number }> {
-    const object = await this.bucket.get(key, { range: { offset: 0, length } });
-    if (!object) throw new Error('Expected terrain header unavailable');
-    const bytes = await readBytes(object.body, length);
-    if (bytes.byteLength !== Math.min(length, object.size)) throw new Error('Invalid terrain header length');
-    return { header: new DataView(bytes.buffer), size: object.size };
+    const { data: header, size } = await this.readRawRange(key, { offset: 0, length });
+    if (header.byteLength !== Math.min(length, size)) throw new Error('Invalid terrain header length');
+    return { header, size };
+  }
+
+  async readRange(key: string, range: TileRange): Promise<DataView> {
+    if (!Number.isSafeInteger(range.offset) || range.offset < 0 ||
+        !Number.isSafeInteger(range.length) || range.length < 1 || range.length > terrainRangeLimit) {
+      throw new Error('Invalid terrain range request');
+    }
+    const { data } = await this.readRawRange(key, range);
+    if (data.byteLength !== range.length) throw new Error('Invalid terrain range length');
+    return data;
+  }
+
+  private async readRawRange(key: string, range: TileRange) {
+    const object = await this.bucket.get(key, { range });
+    if (!object) throw new Error('Expected terrain range unavailable');
+    const bytes = await readBytes(object.body, range.length);
+    return { data: new DataView(bytes.buffer), size: object.size };
   }
 
   async readTile(key: string, range?: TileRange): Promise<DataView> {

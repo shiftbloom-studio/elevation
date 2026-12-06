@@ -1,5 +1,6 @@
 import proj4 from 'proj4';
 import type { Converter } from 'proj4';
+import { BRITISH_NATIONAL_GRID, projectOstn15 } from './ostn15.ts';
 import { PACKED_HEADER_BYTES, readPackedHeader } from './packed-raster.ts';
 import type { PackedRasterHeader } from './packed-raster.ts';
 import { forEachTile, isRecord, readCell, RELEASE_PATTERN, TerrainTileCache, TILE_SIZE } from './terrain.ts';
@@ -106,6 +107,7 @@ interface Raster {
   rowRotation: number;
   columnRotation: number;
   resolution: number;
+  surveyYear?: number;
 }
 
 type RasterIndex = { rasters: Raster[] } | { children: Uint8Array };
@@ -213,10 +215,10 @@ function parseRasters(value: unknown, layers: Map<string, Layer>, regional: bool
   }
   const seen = new Set<string>();
   const rasters = value.map((entry: unknown): Raster => {
-    if (!Array.isArray(entry) || (regional ? entry.length < 8 || entry.length > 14 : entry.length !== 8)) {
+    if (!Array.isArray(entry) || (regional ? entry.length < 8 || entry.length > 15 : entry.length !== 8)) {
       throw new Error('Invalid projected terrain index entry');
     }
-    const [layerId, member, west, south, east, north, width, height, datum, scale, offset, b, d, sampleResolution] = entry as unknown[];
+    const [layerId, member, west, south, east, north, width, height, datum, scale, offset, b, d, sampleResolution, year] = entry as unknown[];
     const layer = typeof layerId === 'string' ? layers.get(layerId) : undefined;
     if (!layer || typeof member !== 'number' || !Number.isSafeInteger(member) || member < 0 ||
         typeof width !== 'number' || !Number.isSafeInteger(width) || width < 1 || width > maxRasterDimension ||
@@ -243,12 +245,17 @@ function parseRasters(value: unknown, layers: Map<string, Layer>, regional: bool
         !validResolution(resolution) || !layer.resolutions.includes(resolution)) {
       throw new Error('Invalid regional raster affine or resolution');
     }
+    const surveyYear = year ?? undefined;
+    if (surveyYear !== undefined && (typeof surveyYear !== 'number' || !Number.isInteger(surveyYear) ||
+        surveyYear < 1900 || surveyYear > 2100)) {
+      throw new Error('Invalid regional raster survey year');
+    }
     const key = `${layer.id}/${member}`;
     if (seen.has(key)) throw new Error('Duplicate projected terrain raster entry');
     seen.add(key);
     return {
       layer, member, west, south, east, north, width, height, verticalDatum, valueScale, valueOffset,
-      rowRotation, columnRotation, resolution,
+      rowRotation, columnRotation, resolution, surveyYear,
     };
   });
   return rasters.sort((a, b) => a.layer.priority - b.layer.priority ||
@@ -290,6 +297,19 @@ function rastersAt(rasters: Raster[], { longitude, latitude }: Location) {
   const lon = canonicalLongitude(longitude);
   return rasters.filter(({ west, south, east, north }) => latitude >= south && latitude <= north &&
     (west < east ? lon >= west && lon <= east : lon >= west || lon <= east));
+}
+
+function usgsSurvey(raster: Raster) {
+  return raster.layer.id.startsWith('us1');
+}
+
+function preferNewerSurveys(rasters: Raster[]) {
+  if (rasters.length < 2) return rasters;
+  const surveys = rasters.filter(usgsSurvey);
+  if (surveys.length < 2) return rasters;
+  surveys.sort((a, b) => (b.surveyYear ?? 0) - (a.surveyYear ?? 0));
+  let next = 0;
+  return rasters.map((raster) => usgsSurvey(raster) ? surveys[next++] : raster);
 }
 
 function remember<T>(map: Map<string, T>, key: string, value: T, capacity: number): T {
@@ -407,7 +427,7 @@ export class ProjectedTerrain {
     const children = new Map<string, number[]>();
     const assignRasters = (rasters: Raster[], points: number[]) => {
       const matching = rasters.filter((raster) => raster.resolution === resolution);
-      for (const index of points) candidates[index] = rastersAt(matching, locations[index]);
+      for (const index of points) candidates[index] = preferNewerSurveys(rastersAt(matching, locations[index]));
     };
     for (const [index, bin] of bins.entries()) {
       if (!bin) continue;
@@ -444,7 +464,7 @@ export class ProjectedTerrain {
       assignRasters(index.rasters, points);
     });
 
-    const projected = new Map<number, (number[] | undefined)[]>();
+    const projected = new Map<number, (number[] | Promise<number[] | undefined> | undefined)[]>();
     const sample = new DataView(new ArrayBuffer(4));
     for (let attempt = 0; ; attempt++) {
       const groups = new Map<string, RasterGroup>();
@@ -465,14 +485,19 @@ export class ProjectedTerrain {
         const coordinates = projected.get(epsg) ?? [];
         projected.set(epsg, coordinates);
         const projection = manifest.projections.get(epsg)!;
-        const converter = projection.converter ??= proj4('EPSG:4326', projection.definition);
+        const converter = epsg === BRITISH_NATIONAL_GRID ? undefined
+          : (projection.converter ??= proj4('EPSG:4326', projection.definition));
         const source = { sourceId: raster.layer.id, horizontalCrs: projection.label };
         const { rowRotation, columnRotation, verticalDatum, valueScale, valueOffset } = raster;
         const determinant = header.xStep * header.yStep + rowRotation * columnRotation;
         if (!Number.isFinite(determinant) || determinant <= 0) throw new Error('Invalid projected terrain affine');
         for (const index of points) {
           const { longitude, latitude } = locations[index];
-          const [easting, northing] = coordinates[index] ??= converter.forward([canonicalLongitude(longitude), latitude]);
+          const point = coordinates[index] ??= converter ? converter.forward([canonicalLongitude(longitude), latitude])
+            : projectOstn15(longitude, latitude, storage);
+          const native = Array.isArray(point) ? point : await point;
+          if (!native) continue;
+          const [easting, northing] = native;
           if (!Number.isFinite(easting) || !Number.isFinite(northing)) continue;
           const dx = eastwardDistance(easting, header, projection.geographic, rowRotation);
           const dy = northing - header.originNorth;

@@ -3,7 +3,7 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 import hashlib
 import json
 import math
@@ -22,6 +22,7 @@ from r2_release import ReleaseError
 from regional_grid import raster_layout, usgs_survey_year, window_envelope
 from regional_index import publish_region, verify_region
 from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count
+from rwanda_reference import rwanda_reference, rwanda_window_mask, validate_rwanda_alignment
 from transfer_glo30_archive import BUCKET, TransferError, regional_archive
 
 
@@ -69,7 +70,7 @@ def windows(width, height):
             yield Window(x, y, min(WINDOW_SIZE, width - x), min(WINDOW_SIZE, height - y))
 
 
-def upload_window(client, raster, window, layout, archive, row, member, release, output):
+def upload_window(client, raster, window, layout, archive, row, member, release, output, sample_mask):
     code, _, to_wgs84, datum, resolution, scale, offset, alpha_band = layout
     key = f"{release}/rasters/{archive.name}/{member}.g30"
     width, height = int(window.width), int(window.height)
@@ -82,7 +83,10 @@ def upload_window(client, raster, window, layout, archive, row, member, release,
         if existing.get("Metadata") != metadata or not header_bytes < size <= MAX_PACKED_BYTES:
             raise ReleaseError(f"Unexpected data in packed regional object {key}.")
     else:
-        pack_blocks(raster, window, output, horizontal_epsg=code, sample_scale=scale, sample_offset=offset, alpha_band=alpha_band)
+        pack_blocks(
+            raster, window, output, horizontal_epsg=code, sample_scale=scale, sample_offset=offset,
+            alpha_band=alpha_band, sample_mask=sample_mask,
+        )
         size = output.stat().st_size
         if size == header_bytes:  # Every block is NoData.
             return None
@@ -92,7 +96,8 @@ def upload_window(client, raster, window, layout, archive, row, member, release,
             digest = hashlib.file_digest(content, "md5").digest()
             content.seek(0)
             put_immutable(client, key, content, size, digest, "application/octet-stream", metadata)
-    bounds = window_envelope(transform, width, height, to_wgs84)
+    padding = 0.0002 if code == 27700 else 0.0001  # Bound the envelope error even when PROJ lacks OSTN15.
+    bounds = window_envelope(transform, width, height, to_wgs84, padding)
     record = [archive.name, member, *bounds, width, height, datum, 1, 0, transform.b, transform.d, resolution]
     year = usgs_survey_year(archive.name, row[0])
     if year is not None:
@@ -112,7 +117,7 @@ def import_tiff(client, archive, entry, ordinal, row):
         source = Path(directory) / "native.tif"
         output = Path(directory) / "window.g30"
         download_archive_member(client, archive, name, offset, size, source)
-        with rasterio.open(source) as raster:
+        with rasterio.open(source) as raster, (rwanda_reference() if archive.name == "rw" else nullcontext()) as reference:
             native = raster_layout(raster, entry)
             code, projection, _, _, resolution, _, _, _ = native
             if resolution >= 30:
@@ -121,10 +126,14 @@ def import_tiff(client, archive, entry, ordinal, row):
             if resolution <= 0 or math.ceil(raster.width / WINDOW_SIZE) * math.ceil(raster.height / WINDOW_SIZE) > MEMBER_STRIDE:
                 raise ReleaseError(f"Unsupported source grid size or resolution for {archive.name}/{name}.")
             packed = []
+            sample_mask = None
+            if reference is not None:
+                aligned = validate_rwanda_alignment(raster, reference)
+                sample_mask = lambda samples, stripe: rwanda_window_mask(samples, reference, stripe, aligned)
             for index, window in enumerate(windows(raster.width, raster.height)):
                 stored = upload_window(
                     client, raster, window, native, archive, row, ordinal * MEMBER_STRIDE + index,
-                    raster_release(entry), output,
+                    raster_release(entry), output, sample_mask,
                 )
                 if stored is not None:
                     packed.append(stored)

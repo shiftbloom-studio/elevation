@@ -691,3 +691,105 @@ test('samples actual regional bands with native affines, source priorities and d
   assert.ok(!touched.includes(`${regionalRelease}/index/48/16.json`));
   assert.ok(!touched.some((key) => key.includes('/rasters/islandduplicate/')));
 });
+
+test('reads OSTN15 in bounded ranges and resolves an exact British cell at a strip boundary', async () => {
+  const width = 661;
+  const height = 1441;
+  const bandBytes = width * height * 4;
+  const gridKey = 'mh-grid-ostn15/grid.gshift';
+  const grid = Buffer.alloc(48 + 2 * bandBytes);
+  grid.write('OSTN15v1');
+  grid.writeDoubleLE(-9, 8);
+  grid.writeDoubleLE(61, 16);
+  grid.writeDoubleLE(1 / 60, 24);
+  grid.writeDoubleLE(1 / 120, 32);
+  grid.writeUInt32LE(width, 40);
+  grid.writeUInt32LE(height, 44);
+  // Official shift posts for columns 532–533 and rows 1135–1137.
+  const shifts = [
+    [[1.8306219578, 1.8317660093], [1.8333050013, 1.8345140219], [1.8360470533, 1.8371599913]],
+    [[-5.6930918694, -5.6990637779], [-5.6923170090, -5.6983499527], [-5.6916041374, -5.6976499557]],
+  ];
+  for (const [band, rows] of shifts.entries()) {
+    for (const [row, values] of rows.entries()) {
+      for (const [column, value] of values.entries()) {
+        grid.writeFloatLE(value, 48 + band * bandBytes + ((1135 + row) * width + 532 + column) * 4);
+      }
+    }
+  }
+  const location = { latitude: 51.53333334, longitude: -0.1278 };
+  const neighbor = { latitude: 51.53333341, longitude: -0.127799 };
+  const rasterRelease = 'mh-ukengland-fixture';
+  const coverage = Buffer.alloc(8100);
+  const bit = (51 + 90) * 360 + 179;
+  coverage[bit >> 3] |= 1 << (bit & 7);
+  const config = {
+    release: 'mapterhorn-regional-ostn15-fixture',
+    layers: [{
+      id: 'ukengland', rasterRelease, resolution: 1, verticalDatum: 'EPSG:5701',
+      producer: 'Environment Agency', attribution: 'Ordnance Survey',
+    }],
+    coverage: { 1: coverage.toString('base64') },
+    projections: { 27700: { definition: '+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +units=m +towgs84=446.448,-125.157,542.06,0.15,0.247,0.842,-20.489', geographic: false } },
+    indexes: [['51/-1', { rasters: [['ukengland', 0, -0.128, 51.533, -0.127, 51.534, 8, 8]] }]],
+    objects: [[`${rasterRelease}/rasters/ukengland/0.g30`, packRaster({
+      width: 8, height: 8, west: 529950, north: 183267, step: 1, reference: 27700, magic: 'G30D',
+    }, [[3, 3, 41.25], [4, 3, 99], [5, 3, 100]])]],
+  };
+  const missing = workerFixture('glo30-missing-ostn15-fixture', [], undefined, undefined, undefined, config);
+  assert.equal((await missing.request(batch([location]))).status, 503);
+
+  const { request, reads } = workerFixture('glo30-ostn15-fixture', [], undefined, undefined, undefined, {
+    ...config, objects: [...config.objects, [gridKey, grid]],
+  });
+  const response = await request(batch([location, neighbor]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.deepEqual(results.map(({ sourceId, horizontalCrs, elevation }) => [sourceId, horizontalCrs, elevation]), [
+    ['ukengland', 'EPSG:27700', 41.25], ['ukengland', 'EPSG:27700', 41.25],
+  ]);
+  const stripOffset = 48 + 1119 * width * 4;
+  assert.deepEqual(reads.filter(({ key }) => key === gridKey).map(({ range }) => range), [
+    { offset: 0, length: 48 },
+    { offset: stripOffset, length: 19 * width * 4 },
+    { offset: stripOffset + bandBytes, length: 19 * width * 4 },
+  ]);
+  assert.equal((await request(batch([neighbor]))).status, 200);
+  assert.equal(reads.filter(({ key }) => key === gridKey).length, 3);
+});
+
+test('prefers the newest US 1 m survey at a point and falls back on NoData', async () => {
+  const before = { latitude: 42.357, longitude: -71.061 };
+  const newerHole = { ...before, longitude: -71.055 };
+  const layers = ['us1old', 'us1new', 'us1undated'].map((id, priority) => ({
+    id, priority, resolution: 1, rasterRelease: `mh-${id}-fixture`, verticalDatum: 'EPSG:5703',
+    producer: 'USGS', attribution: 'Mapterhorn',
+  }));
+  const coverage = Buffer.alloc(8100);
+  const bit = (42 + 90) * 360 + 108;
+  coverage[bit >> 3] |= 1 << (bit & 7);
+  const samples = [[[1, 2, 31], [2, 2, 35]], [[1, 2, 46]], [[1, 2, 51], [2, 2, 55]]];
+  const config = {
+    release: 'mapterhorn-us1-survey-year-fixture',
+    layers,
+    coverage: { 1: coverage.toString('base64') },
+    projections: { 4326: { definition: '+proj=longlat +datum=WGS84 +no_defs', geographic: true } },
+    indexes: [['42/-72', { rasters: layers.map(({ id }, index) => [
+      id, 0, -71.08, 42.30, -71.00, 42.38, 8, 8, null, null, null, null, null, null, [2014, 2022, null][index],
+    ]) }]],
+    objects: layers.map(({ id, rasterRelease }, index) => [`${rasterRelease}/rasters/${id}/0.g30`, packRaster({
+      width: 8, height: 8, west: -71.08, north: 42.38, step: 0.01, reference: 4326, magic: 'G30D',
+    }, samples[index])]),
+  };
+  const { request, reads } = workerFixture('glo30-survey-year-fixture', [], undefined, undefined, undefined, config);
+  const winner = await request(get(`/api/elevation?lat=${before.latitude}&lon=${before.longitude}`));
+  assert.equal(winner.status, 200);
+  assert.equal((await winner.json()).sourceId, 'us1new');
+  assert.ok(!reads.some(({ key }) => key.includes('/rasters/us1old/')));
+  const response = await request(batch([before, newerHole]));
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).results.map(({ sourceId, elevation }) => [sourceId, elevation]), [
+    ['us1new', 46], ['us1old', 35],
+  ]);
+  assert.ok(!reads.some(({ key }) => key.includes('/rasters/us1undated/')));
+});

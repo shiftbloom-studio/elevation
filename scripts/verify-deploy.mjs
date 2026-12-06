@@ -149,6 +149,12 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'nlcaribischa', latitude: 17.6320099698, longitude: -63.2347894356, elevation: 577.93, resolution: 0.5, horizontalCrs: 'EPSG:32620' },
     { sourceId: 'frrgealti1stpm', latitude: 47.1361425519, longitude: -56.3472423463, elevation: 118.38, resolution: 1, horizontalCrs: 'EPSG:4467' },
     { sourceId: 'au5b', latitude: -10.4931195618, longitude: 105.6260036086, elevation: 198.99, resolution: 5, horizontalCrs: 'EPSG:28348' },
+    { sourceId: 'atkaernten', latitude: 46.9721017671, longitude: 12.9219635303, elevation: 1844.35, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
+    { sourceId: 'atoberoesterreich', latitude: 48.1026479296, longitude: 12.8038691306, elevation: 502.67, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
+    { sourceId: 'atsalzburg', latitude: 47.1938382981, longitude: 12.3924004868, elevation: 2455.42, resolution: 0.5, horizontalCrs: 'EPSG:31258' },
+    { sourceId: 'ukengland', latitude: 53.53039929111773, longitude: -2.736152390133053, elevation: 118.17, resolution: 1, horizontalCrs: 'EPSG:27700' },
+    { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
+    { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
   ].filter(({ sourceId }) => regionalSources.has(sourceId));
   if (!checks.length) return;
   const response = await request('/api/elevation', {
@@ -167,6 +173,16 @@ async function verifyRegionalLookups(request, regionalSources) {
     if (horizontalCrs) assert.equal(result.horizontalCrs, horizontalCrs);
     checkElevation(result, elevation, 0.02);
     console.log(`Verified ${sourceId} at ${result.elevation} m (regional ${resolution} m grid, ${result.verticalDatum}).`);
+  }
+  if (regionalSources.has('rw')) {
+    // At this inland point, the Rwanda product borrows Copernicus cells.
+    const location = { latitude: -1.5, longitude: 29.5 };
+    const response = await request(`/api/elevation?lat=${location.latitude}&lon=${location.longitude}`);
+    assert.equal(response.status, 200, 'Rwanda provenance fallback lookup failed.');
+    const result = await response.json();
+    verifyDataset(result, { ...globalDataset, ...location, unit: 'm' });
+    assert.ok(Number.isFinite(result.elevation));
+    console.log(`Verified GLO-30 fallback at the Rwanda provenance-mask gap at ${result.elevation} m.`);
   }
 }
 
@@ -331,7 +347,8 @@ async function verifyPrivateRaster() {
       assert.match(key, /^[a-z0-9][a-z0-9/_.-]+$/);
       const releaseObject = Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`));
       const regionalObject = MAPTERHORN_DATASET_RELEASE && /^mh-[a-z0-9]+-[a-f0-9]{12}\//.test(key);
-      assert.ok(releaseObject || regionalObject);
+      const ostn15Grid = MAPTERHORN_DATASET_RELEASE && key === 'mh-grid-ostn15/grid.gshift';
+      assert.ok(releaseObject || regionalObject || ostn15Grid);
       if (!sizes.has(key)) {
         const size = Number((await readR2('stat', key)).toString().trim());
         assert.ok(Number.isSafeInteger(size) && size > 0, `Missing R2 object ${key}.`);

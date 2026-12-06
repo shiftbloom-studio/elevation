@@ -52,6 +52,7 @@ export interface TerrainStorage {
   readIndex(key: string): Promise<unknown>;
   readTile(key: string, range?: TileRange): Promise<DataView>;
   readHeader(key: string, length: number): Promise<{ header: DataView; size: number }>;
+  readRange(key: string, range: TileRange): Promise<DataView>;
 }
 
 export interface TileRange {

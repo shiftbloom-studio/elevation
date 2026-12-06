@@ -47,7 +47,7 @@ def max_degree_bytes(width, height):
 
 
 def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg=None,
-                sample_scale=1.0, sample_offset=0.0, alpha_band=None):
+                sample_scale=1.0, sample_offset=0.0, alpha_band=None, sample_mask=None):
     width, height = int(window.width), int(window.height)
     columns, rows = math.ceil(width / TILE_SIZE), math.ceil(height / TILE_SIZE)
     header_size = FIXED_HEADER.size + 4 * (rows * columns + 1)
@@ -66,6 +66,8 @@ def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg
                 source = (native * sample_scale + sample_offset).astype("<f4")
             if alpha_band is not None:
                 source[raster.read(alpha_band, window=stripe) == 0] = np.nan
+            if sample_mask is not None:
+                source[~sample_mask(source, stripe)] = np.nan
             if np.isinf(source).any():
                 raise ReleaseError(f"Nonfinite terrain value in {raster.name}.")
             for x in range(0, width, TILE_SIZE):
