@@ -74,7 +74,9 @@ def pack_sheet(source_path, output_path, entry, name):
         epsg = raster.crs.to_epsg() if raster.crs is not None else None
         width, height = raster.width, raster.height
         if (
-            raster.driver != "GTiff" or raster.count != 1 or raster.dtypes != ("float32",)
+            raster.driver != "GTiff" or raster.count != 1 or raster.dtypes[0] not in (
+                "float32", "uint8", "int8", "uint16", "int16",
+            )
             or epsg not in allowed_crs or epsg not in (25832, 25833)
             or raster.tags().get("AREA_OR_POINT", "Area") not in ("Point", "Area")
             or min(width, height) < 1 or max(width, height) > 65_535
