@@ -13,20 +13,23 @@ on:
           - national
           - sample
           - global
+          - us
           - archive-global
           - import-global
+          - archive-us
+          - import-us
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ (inputs.dataset == 'archive-global' || inputs.dataset == 'import-global') && 'elevation-global-import' || 'elevation-deploy' }}
+  group: ${{ endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
   cancel-in-progress: false
 
 jobs:
-  archive-global:
-    if: inputs.dataset == 'archive-global' || inputs.dataset == 'import-global'
-    name: Transfer the original Mapterhorn GLO-30 archive into R2
+  archive:
+    if: startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-')
+    name: Transfer the original Mapterhorn ${{ endsWith(inputs.dataset, '-us') && 'USGS 3DEP' || 'GLO-30' }} archive into R2
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -41,12 +44,18 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-        run: python -u scripts/data/transfer_glo30_archive.py --workers 16 --part-mib 128
+          ARCHIVE_SOURCE: ${{ endsWith(inputs.dataset, '-us') && 'usgs3dep13' || '' }}
+        run: |
+          args=(--workers 16 --part-mib 128)
+          if [[ -n "$ARCHIVE_SOURCE" ]]; then
+            args+=(--source "$ARCHIVE_SOURCE")
+          fi
+          python -u scripts/data/transfer_glo30_archive.py "${args[@]}"
 
-  import-global:
-    needs: archive-global
-    if: inputs.dataset == 'import-global'
-    name: Import global raster shard ${{ matrix.shard }}
+  import-raster:
+    needs: archive
+    if: startsWith(inputs.dataset, 'import-')
+    name: Import ${{ inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -66,12 +75,13 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          IMPORTER: ${{ inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
           SHARD: ${{ matrix.shard }}
-        run: python -u scripts/data/import_glo30.py import --shard "$SHARD" --shards 24
+        run: python -u "scripts/data/$IMPORTER" import --shard "$SHARD" --shards 24
 
-  publish-global:
-    needs: import-global
-    name: Publish and verify the global release
+  publish-raster:
+    needs: import-raster
+    name: Publish and verify the ${{ inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -86,18 +96,20 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          IMPORTER: ${{ inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
         run: |
-          python -u scripts/data/import_glo30.py publish
-          python -u scripts/data/import_glo30.py verify
+          python -u "scripts/data/$IMPORTER" publish
+          python -u "scripts/data/$IMPORTER" verify
 
   deploy:
-    if: github.ref == 'refs/heads/main' && inputs.dataset != 'archive-global' && inputs.dataset != 'import-global'
+    if: github.ref == 'refs/heads/main' && (inputs.dataset == 'national' || inputs.dataset == 'sample' || inputs.dataset == 'global' || inputs.dataset == 'us')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       DATASET_SCOPE: ${{ inputs.dataset == 'sample' && 'sample' || 'national' }}
       DATASET_RELEASE: ${{ inputs.dataset == 'sample' && 'at1-vienna-sample-v1' || 'at1-2025-v1' }}
       GLOBAL_RELEASE: glo30-mapterhorn-v1
+      US_RELEASE: usgs3dep13-mapterhorn-v1
       ELEVATION_ORIGIN: https://elevation.shiftbloom.studio
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,7 +152,7 @@ jobs:
             if (!bootstrap) throw new Error('Sample activation requires the bootstrap Worker or an active sample.');
           }
           JS
-      - name: Select the global release
+      - name: Select the terrain releases
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
@@ -164,14 +176,19 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
         run: python scripts/data/r2_release.py "$DATASET_SCOPE"
-      - name: Verify the global R2 release
-        if: env.GLOBAL_DATASET_RELEASE != ''
+      - name: Verify the selected R2 overlay releases
+        if: env.GLOBAL_DATASET_RELEASE != '' || env.US_DATASET_RELEASE != ''
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
         run: |
           python -m pip install -r scripts/data/requirements.txt
-          python -u scripts/data/import_glo30.py verify
+          if [[ -n ${GLOBAL_DATASET_RELEASE:-} ]]; then
+            python -u scripts/data/import_glo30.py verify
+          fi
+          if [[ -n ${US_DATASET_RELEASE:-} ]]; then
+            python -u scripts/data/import_usgs3dep13.py verify
+          fi
       - run: npm ci
       - name: Verify the Worker API with live R2 data
         env:
@@ -184,7 +201,7 @@ jobs:
           from r2_release import rclone_environment
 
           environment = rclone_environment()
-          for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'ELEVATION_ORIGIN'):
+          for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE', 'ELEVATION_ORIGIN'):
               if name in os.environ:
                   environment[name] = os.environ[name]
           os.execvpe('node', ['node', 'scripts/verify-deploy.mjs', 'raster'], environment)
@@ -198,6 +215,9 @@ jobs:
           args=(--var "DATASET_RELEASE:$DATASET_RELEASE")
           if [[ -n ${GLOBAL_DATASET_RELEASE:-} ]]; then
             args+=(--var "GLOBAL_DATASET_RELEASE:$GLOBAL_DATASET_RELEASE")
+          fi
+          if [[ -n ${US_DATASET_RELEASE:-} ]]; then
+            args+=(--var "US_DATASET_RELEASE:$US_DATASET_RELEASE")
           fi
           npm run deploy -- "${args[@]}"
       - name: Verify the deployed API

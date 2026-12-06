@@ -57,12 +57,17 @@ export interface TileRange {
 export interface TerrainSource {
   readonly resolution: number;
   metadata(storage: TerrainStorage): Promise<DatasetMetadata>;
-  sample(locations: Location[], storage: TerrainStorage): Promise<{ dataset: DatasetMetadata; elevations: (number | null)[] }>;
+  sample(locations: Location[], storage: TerrainStorage): Promise<{
+    dataset: DatasetMetadata;
+    elevations: (number | null)[];
+    verticalDatums?: (string | undefined)[];
+  }>;
 }
 
-interface TerrainSample {
+export interface TerrainSample {
   dataset: DatasetMetadata;
   elevation: number;
+  verticalDatum: string;
 }
 
 export class TerrainCatalog {
@@ -81,11 +86,11 @@ export class TerrainCatalog {
     let remaining = locations.map((_, index) => index);
     for (const source of this.sources) {
       if (!remaining.length) break;
-      const { dataset, elevations } = await source.sample(remaining.map((index) => locations[index]), storage);
+      const { dataset, elevations, verticalDatums } = await source.sample(remaining.map((index) => locations[index]), storage);
       remaining = remaining.filter((index, offset) => {
         const elevation = elevations[offset];
         if (elevation === null) return true;
-        results[index] = { dataset, elevation };
+        results[index] = { dataset, elevation, verticalDatum: verticalDatums?.[offset] ?? dataset.verticalDatum };
         return false;
       });
     }

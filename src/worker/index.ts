@@ -1,4 +1,4 @@
-import { Glo30Dataset } from '../core/glo30.ts';
+import { PackedDegreeDataset } from '../core/packed-degrees.ts';
 import { TerrainCatalog, TerrainDataset } from '../core/terrain.ts';
 import { handleApi } from './api.ts';
 import { R2TerrainStorage } from './storage.ts';
@@ -8,10 +8,11 @@ interface Env {
   TERRAIN: R2Bucket;
   DATASET_RELEASE: string;
   GLOBAL_DATASET_RELEASE?: string;
+  US_DATASET_RELEASE?: string;
   API_RATE: RateLimit;
 }
 
-let terrain: { release: string; globalRelease?: string; catalog: TerrainCatalog } | undefined;
+let terrain: { release: string; globalRelease?: string; usRelease?: string; catalog: TerrainCatalog } | undefined;
 
 function requesterKey(request: Request): string {
   const ip = request.headers.get('CF-Connecting-IP') ?? '';
@@ -61,10 +62,14 @@ export default {
     const key = requesterKey(request);
     return handleApi(request, {
       catalog: () => {
-        const { DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease } = env;
-        if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease) {
-          const sources = [new TerrainDataset(release), ...(globalRelease ? [new Glo30Dataset(globalRelease)] : [])];
-          terrain = { release, globalRelease, catalog: new TerrainCatalog(sources) };
+        const { DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease } = env;
+        if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease || terrain.usRelease !== usRelease) {
+          const sources = [
+            new TerrainDataset(release),
+            ...(usRelease ? [new PackedDegreeDataset('usgs3dep13', usRelease)] : []),
+            ...(globalRelease ? [new PackedDegreeDataset('glo30', globalRelease)] : []),
+          ];
+          terrain = { release, globalRelease, usRelease, catalog: new TerrainCatalog(sources) };
         }
         return terrain.catalog;
       },

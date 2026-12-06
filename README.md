@@ -1,6 +1,6 @@
 # Elevation by shiftbloom studio.
 
-An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for an elevation in metres. The API prefers the finest available raster at each point. It uses Austria’s 1 m BEV terrain model where available and falls back to the nominal 30 m Copernicus GLO-30 surface model.
+An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for an elevation in metres. The API prefers the finest available raster at each point. The regional models are Austria’s 1 m BEV terrain raster and the USGS 3DEP 10 m terrain raster. The nominal 30 m Copernicus GLO-30 surface model fills gaps in regional coverage.
 
 **Production target** · [elevation.shiftbloom.studio/api](https://elevation.shiftbloom.studio/api)
 
@@ -44,6 +44,8 @@ Use a Workers Paid account with an active `shiftbloom.studio` zone. The Worker `
 
 Run the **Deploy Elevation** GitHub Actions workflow on `main` to deploy with the repository's scoped credentials. Use `import-global` to transfer the Mapterhorn archive, add the missing 30 m south-polar tiles, and publish the verified R2 manifest. Then use `global` to activate it alongside the Austria-wide release. `national` preserves an active global release. `sample` is for the initial Vienna-only bootstrap or an active sample deployment. The workflow exercises the Worker against the private R2 data before deployment and verifies the active Cloudflare version afterward. [Import and release details](scripts/data/README.md#global-30-m-data-import)
 
+Use `import-us` to publish the USGS 3DEP release to R2, then use `us` to activate it alongside Austria and the global raster. The `national` and `global` deployment modes preserve an active USGS release. [USGS import and release details](scripts/data/README.md#usgs-3dep-10-m-data-import)
+
 Wrangler authenticates with an account API token scoped to the `elevation` Worker, since `wrangler login` does not support Worker-scoped permissions. Keep both values out of the repository. The custom domain is managed in the Cloudflare dashboard, so `wrangler.jsonc` has no `routes` and a deploy leaves the domain unchanged.
 
 ```sh
@@ -59,6 +61,8 @@ The archive alone is 109.5 GiB. Keep space for the derived blocks as well. The p
 The Austria source is Mapterhorn's `at1` GeoTIFF archive, which contains its normalized copy of the BEV release of 15 September 2024. The API looks up the nearest cell on the native EPSG:3035 grid, preserves the source heights in EPSG:9274 and reports them in metres rounded to two decimal places. The WGS 84 input is treated as ETRS89 for this lookup. BEV gives ±0.50 m as the typical height accuracy and notes that errors can be higher in alpine terrain. [Mapterhorn source catalog](https://github.com/mapterhorn/mapterhorn/blob/8029a90d54e27bceee23ed6c703f7159c7fe6124/source-catalog/at1/file_list.txt) · [BEV product specification](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
 
 The global release combines Mapterhorn's original GLO-30 archive with OpenTopography's Copernicus GLO-30 DGED 2023_1 cells south of 85°S. The Worker samples the native WGS 84 grid at 1 arcsecond north to south, with longitude spacing that varies by latitude. The elevations are measured relative to EGM2008 (EPSG:3855) and can include buildings and vegetation. [Mapterhorn attribution](https://mapterhorn.com/attribution/) · [OpenTopography collection](https://doi.org/10.5069/G9028PQB)
+
+The USGS 3DEP release combines Mapterhorn's archived 1/3-arcsecond bare-earth grid with 56 directly sourced USGS degrees in Alaska. Results use NAVD88 (EPSG:5703) in the contiguous USA. `source-defined` identifies 3DEP values outside that region whose vertical reference is absent from the source GeoTIFF. [USGS 3DEP catalogue](https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3) · [USGS coordinate and height references](https://www.usgs.gov/faqs/what-projection-horizontal-datum-vertical-datum-and-resolution-a-usgs-digital-elevation-model)
 
 The lookup core depends on a small storage interface. The Worker reads immutable, versioned Float32 blocks from private R2, uses a bounded isolate cache and a per-location Cloudflare cache, and groups batch points that share a block. It caps concurrent block reads in each request. The browser uses MapLibre GL with OpenFreeMap and makes API calls directly to the Worker. Cloudflare's static assets runtime delivers the application files. The core and file format can be reused by a future self-hosted server or npm package.
 

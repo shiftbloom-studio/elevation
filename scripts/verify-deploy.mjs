@@ -6,11 +6,13 @@ import { promisify } from 'node:util';
 
 const {
   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DATASET_SCOPE, DATASET_RELEASE,
-  GLOBAL_DATASET_RELEASE, GLOBAL_RELEASE, ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
+  GLOBAL_DATASET_RELEASE, GLOBAL_RELEASE, US_DATASET_RELEASE, US_RELEASE, ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
 } = process.env;
 const command = promisify(execFile);
 const austrianDataset = { dataset: 'at1', release: DATASET_RELEASE, resolution: 1, verticalDatum: 'EPSG:9274' };
+const usDataset = { dataset: 'usgs3dep13', release: US_DATASET_RELEASE, resolution: 10 };
 const globalDataset = { dataset: 'glo30', release: GLOBAL_DATASET_RELEASE, resolution: 30, verticalDatum: 'EPSG:3855' };
+const releaseBindings = { DATASET_RELEASE, GLOBAL_DATASET_RELEASE, US_DATASET_RELEASE };
 
 async function cloudflare(path) {
   assert.match(CLOUDFLARE_ACCOUNT_ID ?? '', /^[\da-f]{32}$/, 'Missing Cloudflare account credentials.');
@@ -32,12 +34,19 @@ async function activeReleases() {
   return new Map(settings.bindings.filter(({ type }) => type === 'plain_text').map(({ name, text }) => [name, text]));
 }
 
-async function selectGlobalRelease(operation) {
+async function selectReleases(operation) {
   if (operation === 'sample') return;
-  const release = operation === 'global' ? GLOBAL_RELEASE : (await activeReleases()).get('GLOBAL_DATASET_RELEASE');
-  if (release === undefined) return;
-  assert.equal(release, GLOBAL_RELEASE, 'Unexpected global release. Verify it before deploying.');
-  await appendFile(GITHUB_ENV, `GLOBAL_DATASET_RELEASE=${release}\n`);
+  const active = await activeReleases();
+  const global = operation === 'global' || operation === 'us' ? GLOBAL_RELEASE : active.get('GLOBAL_DATASET_RELEASE');
+  const us = operation === 'us' ? US_RELEASE : active.get('US_DATASET_RELEASE');
+  if (global !== undefined) {
+    assert.equal(global, GLOBAL_RELEASE, 'Unexpected global release. Verify it before deploying.');
+    await appendFile(GITHUB_ENV, `GLOBAL_DATASET_RELEASE=${global}\n`);
+  }
+  if (us !== undefined) {
+    assert.equal(us, US_RELEASE, 'Unexpected US release. Verify it before deploying.');
+    await appendFile(GITHUB_ENV, `US_DATASET_RELEASE=${us}\n`);
+  }
 }
 
 function verifyDataset(actual, expected) {
@@ -45,20 +54,19 @@ function verifyDataset(actual, expected) {
 }
 
 function verifyMetadata(metadata) {
-  assert.equal(metadata.datasets.length, GLOBAL_DATASET_RELEASE ? 2 : 1);
-  const [austria, world] = metadata.datasets;
-  assert.deepEqual(metadata.dataset, austria);
-  const { dataset: atId, ...at } = austrianDataset;
-  verifyDataset(austria, { ...at, id: atId, scope: DATASET_SCOPE });
-  if (GLOBAL_DATASET_RELEASE) {
-    const { dataset: globalId, ...global } = globalDataset;
-    verifyDataset(world, { ...global, id: globalId, scope: 'global' });
+  const expected = [{ ...austrianDataset, scope: DATASET_SCOPE }];
+  if (US_DATASET_RELEASE) expected.push({ ...usDataset, scope: 'national' });
+  if (GLOBAL_DATASET_RELEASE) expected.push({ ...globalDataset, scope: 'global' });
+  assert.equal(metadata.datasets.length, expected.length);
+  assert.deepEqual(metadata.dataset, metadata.datasets[0]);
+  for (const [index, { dataset: id, ...properties }] of expected.entries()) {
+    verifyDataset(metadata.datasets[index], { id, ...properties });
   }
 }
 
 function checkElevation(result, expected, tolerance) {
   assert.ok(Number.isFinite(result.elevation) && Math.abs(result.elevation - expected) <= tolerance,
-    `Unexpected elevation at ${result.latitude}, ${result.longitude}.`);
+    `Unexpected elevation at ${result.latitude}, ${result.longitude}. Got ${result.elevation}, expected ${expected} ± ${tolerance} m.`);
 }
 
 async function verifyLookups(request) {
@@ -67,12 +75,29 @@ async function verifyLookups(request) {
   const munich = { latitude: 48.1351, longitude: 11.582 };
   const antarctica = { latitude: -89.5, longitude: -177.5 };
   const ocean = { latitude: 0.1, longitude: -140.1 };
+  const usFallbackChecks = US_DATASET_RELEASE && GLOBAL_DATASET_RELEASE ? [
+    // The 3DEP sheet has a NoData cell here. The Copernicus sheet records sea level.
+    { name: 'waters off St. Lawrence Island', location: { latitude: 63.84, longitude: -171.99 }, elevation: 0 },
+    { name: 'Calgary', location: { latitude: 51.045, longitude: -114.057 }, elevation: 1050.22 },
+  ] : [];
+  const usChecks = US_DATASET_RELEASE ? [
+    { name: 'New Orleans', location: { latitude: 29.9511, longitude: -90.0715 }, elevation: 0.36, verticalDatum: 'EPSG:5703' },
+    { name: 'Empire State Building', location: { latitude: 40.7484, longitude: -73.9857 }, elevation: 14.57, verticalDatum: 'EPSG:5703' },
+    { name: 'Willis Tower', location: { latitude: 41.8789, longitude: -87.6359 }, elevation: 180.93, verticalDatum: 'EPSG:5703' },
+    { name: 'Waikiki', location: { latitude: 21.2766, longitude: -157.8253 }, elevation: 3.05, verticalDatum: 'source-defined' },
+    { name: 'Denali', location: { latitude: 63.0695, longitude: -151.0074 }, elevation: 6146.76, verticalDatum: 'source-defined' },
+    { name: 'Fort Yukon', location: { latitude: 66.565, longitude: -145.273 }, elevation: 134.67, verticalDatum: 'source-defined' },
+  ] : [];
   const pointResponse = await request(`/api/elevation?lat=${vienna.latitude}&lon=${vienna.longitude}`);
   assert.equal(pointResponse.status, 200, 'Vienna lookup failed.');
   const point = await pointResponse.json();
   verifyDataset(point, { ...austrianDataset, ...vienna, unit: 'm', elevation: 171.7 });
 
   const batchLocations = GLOBAL_DATASET_RELEASE ? [berlin, vienna, ocean, antarctica, munich] : [berlin, vienna];
+  const firstUs = batchLocations.length;
+  batchLocations.push(...usChecks.map(({ location }) => location));
+  const firstUsFallback = batchLocations.length;
+  batchLocations.push(...usFallbackChecks.map(({ location }) => location));
   const batchResponse = await request('/api/elevation', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locations: batchLocations }),
   });
@@ -80,6 +105,18 @@ async function verifyLookups(request) {
   const { results } = await batchResponse.json();
   assert.equal(results.length, batchLocations.length);
   assert.deepEqual(results[1], point);
+  for (const [index, { name, location, elevation, verticalDatum }] of usChecks.entries()) {
+    const result = results[firstUs + index];
+    verifyDataset(result, { ...usDataset, ...location, unit: 'm', verticalDatum });
+    checkElevation(result, elevation, 0.02);
+    console.log(`Verified ${name} at ${result.elevation} m (${result.dataset}, ${result.resolution} m grid, ${result.verticalDatum}).`);
+  }
+  for (const [index, { name, location, elevation }] of usFallbackChecks.entries()) {
+    const result = results[firstUsFallback + index];
+    verifyDataset(result, { ...globalDataset, ...location, unit: 'm' });
+    checkElevation(result, elevation, 0.02);
+    console.log(`Verified global fallback for ${name} at ${result.elevation} m.`);
+  }
   if (!GLOBAL_DATASET_RELEASE) {
     assert.equal(results[0].error?.code, 'NO_DATA');
     return;
@@ -104,7 +141,7 @@ async function verifyPrivateRaster() {
   const bucket = {
     async get(key, options) {
       assert.match(key, /^[a-z0-9][a-z0-9/_.-]+$/);
-      assert.ok(key.startsWith(`${DATASET_RELEASE}/`) || (GLOBAL_DATASET_RELEASE && key.startsWith(`${GLOBAL_DATASET_RELEASE}/`)));
+      assert.ok(Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`)));
       const path = `elevation:elevation-at/${key}`;
       if (!sizes.has(key)) {
         const stat = JSON.parse(await rclone('lsjson', '--stat', path));
@@ -121,7 +158,7 @@ async function verifyPrivateRaster() {
     },
   };
   const environment = {
-    DATASET_RELEASE, GLOBAL_DATASET_RELEASE, TERRAIN: bucket, API_RATE: { limit: async () => ({ success: true }) },
+    ...releaseBindings, TERRAIN: bucket, API_RATE: { limit: async () => ({ success: true }) },
   };
   const request = (path, init) => worker.fetch(new Request(new URL(path, ELEVATION_ORIGIN), init), environment, { waitUntil() {} });
   const metadata = await request('/api');
@@ -138,8 +175,7 @@ async function verifyDeployment() {
   const { deployments } = await cloudflare('/deployments');
   assert.deepEqual(deployments?.[0]?.versions, [{ version_id: version, percentage: 100 }], 'Unexpected active Worker version.');
   const releases = await activeReleases();
-  assert.equal(releases.get('DATASET_RELEASE'), DATASET_RELEASE);
-  assert.equal(releases.get('GLOBAL_DATASET_RELEASE'), GLOBAL_DATASET_RELEASE);
+  for (const [binding, expected] of Object.entries(releaseBindings)) assert.equal(releases.get(binding), expected);
   console.log(`Verified Cloudflare Worker deployment ${version} at 100% of traffic.`);
 
   const request = (path, init) => fetch(new URL(path, ELEVATION_ORIGIN), {
@@ -158,7 +194,8 @@ async function verifyDeployment() {
     if (response.ok) {
       const metadata = await response.json();
       if (metadata.dataset?.release === DATASET_RELEASE &&
-          metadata.datasets?.find(({ id }) => id === 'glo30')?.release === GLOBAL_DATASET_RELEASE) {
+          metadata.datasets?.find(({ id }) => id === 'glo30')?.release === GLOBAL_DATASET_RELEASE &&
+          metadata.datasets?.find(({ id }) => id === 'usgs3dep13')?.release === US_DATASET_RELEASE) {
         verifyMetadata(metadata);
         await verifyLookups(request);
         console.log(`Verified the public API on ${ELEVATION_ORIGIN}.`);
@@ -171,7 +208,7 @@ async function verifyDeployment() {
 }
 
 const [step, operation] = process.argv.slice(2);
-if (step === 'select') await selectGlobalRelease(operation);
+if (step === 'select') await selectReleases(operation);
 else if (step === 'raster') await verifyPrivateRaster();
 else if (step === 'deployed') await verifyDeployment();
 else throw new Error('Expected select, raster, or deployed.');
