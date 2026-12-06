@@ -197,6 +197,7 @@ function showDatasetCoverage(datasets: Dataset[]) {
   if (germanyQuarterMetre) descriptions.push(`Baden-Württemberg · ${germanyQuarterMetre.resolution} m terrain grid · Mapterhorn`);
   if (austrianDataset) descriptions.push(`${regionalName} · ${austrianDataset.resolution} m terrain grid · BEV via Mapterhorn`);
   if (regional.length) descriptions.push(`${regionalSources.size} regional terrain sources · Mapterhorn`);
+  if (regionalSources.has("dkfaroe")) descriptions.push("Faroe Islands · Data from the Faroese Environment Agency, Umhvørvisstovan");
   const activeRegions = [
     usDataset && "United States", icelandDataset && "Iceland", (germanyDataset || germanyQuarterMetre) && "Germany",
     austrianDataset && regionalName,

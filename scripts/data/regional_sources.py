@@ -58,6 +58,9 @@ def raster_release(entry):
 
 def matrix(batch, publication, operation):
     entries = load_regional_sources()
+    if operation == "publish-regional":
+        included = selected_sources(publication or batch, entries)
+        return {"archives": [], "imports": [], "sources": ",".join(included)}
     archives = selected_sources(batch, entries)
     if operation == "archive-regional":
         return {"archives": archives, "imports": [], "sources": ",".join(archives)}
@@ -79,7 +82,7 @@ def main():
     plan = commands.add_parser("matrix")
     plan.add_argument("--batch", required=True)
     plan.add_argument("--sources", default="")
-    plan.add_argument("--operation", choices=("archive-regional", "import-regional"), required=True)
+    plan.add_argument("--operation", choices=("archive-regional", "import-regional", "prepare-regional", "publish-regional"), required=True)
     args = parser.parse_args()
     try:
         print(json.dumps(matrix(args.batch, args.sources, args.operation), separators=(",", ":")))

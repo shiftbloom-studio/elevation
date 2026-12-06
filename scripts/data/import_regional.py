@@ -19,7 +19,7 @@ from rasterio.windows import Window
 from packed_raster import FIXED_HEADER, TILE_SIZE, download_archive_member, pack_blocks, put_immutable, r2_client, read_remote
 from projected_import import archive_rows, sheet_metadata
 from r2_release import ReleaseError
-from regional_grid import raster_layout, window_envelope
+from regional_grid import raster_layout, usgs_survey_year, window_envelope
 from regional_index import publish_region, verify_region
 from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count
 from transfer_glo30_archive import BUCKET, TransferError, regional_archive
@@ -93,14 +93,21 @@ def upload_window(client, raster, window, layout, archive, row, member, release,
             content.seek(0)
             put_immutable(client, key, content, size, digest, "application/octet-stream", metadata)
     bounds = window_envelope(transform, width, height, to_wgs84)
-    return [
-        [archive.name, member, *bounds, width, height, datum, 1, 0, transform.b, transform.d, resolution],
-        size,
-    ]
+    record = [archive.name, member, *bounds, width, height, datum, 1, 0, transform.b, transform.d, resolution]
+    year = usgs_survey_year(archive.name, row[0])
+    if year is not None:
+        record.append(year)
+    return [record, size]
 
 
 def import_tiff(client, archive, entry, ordinal, row):
     name, offset, size = row
+    # These audited 1 m sheets lie entirely within equal or finer existing coverage.
+    if (
+        archive.name == "atsalzburg" and "_rp_1_m" in name.lower()
+        or archive.name == "atoberoesterreich" and name == "files/G-T5738-21.tif"
+    ):
+        return {}, []
     with TemporaryDirectory(prefix=f"elevation-{archive.name}-") as directory:
         source = Path(directory) / "native.tif"
         output = Path(directory) / "window.g30"

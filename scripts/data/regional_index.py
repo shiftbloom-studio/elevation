@@ -12,6 +12,7 @@ import re
 
 from packed_raster import put_immutable, read_remote
 from r2_release import MANIFEST_MAX_BYTES, ReleaseError
+from regional_grid import reviewed_projection
 from regional_sources import raster_release
 from transfer_glo30_archive import BUCKET
 
@@ -110,9 +111,11 @@ def load_descriptors(client, entries):
                 or not isinstance(projection.get("definition"), str) or not projection["definition"].strip()
                 or len(projection["definition"]) > 4_096 or type(projection.get("geographic")) is not bool
                 or ("crs" in projection and (not isinstance(projection["crs"], str) or not projection["crs"]))
-                or (code in projections and projections[code] != projection)
             ):
                 raise ReleaseError(f"Invalid or conflicting regional projection {code} for {source}.")
+            projection = reviewed_projection(source, code, projection)
+            if code in projections and projections[code] != projection:
+                raise ReleaseError(f"Conflicting regional projection {code} for {source}.")
             projections[code] = projection
 
         records = descriptor.get("binKeys")
@@ -156,7 +159,7 @@ def load_descriptors(client, entries):
 
 
 def valid_raster(record, layer, resolutions):
-    if not isinstance(record, list) or not 8 <= len(record) <= 14:
+    if not isinstance(record, list) or not 8 <= len(record) <= 15:
         return False
     source, member, west, south, east, north, width, height = record[:8]
     if (
@@ -166,13 +169,14 @@ def valid_raster(record, layer, resolutions):
         or type(width) is not int or type(height) is not int or not 1 <= width <= 65535 or not 1 <= height <= 65535
     ):
         return False
-    datum, scale, offset, b, d, resolution = [*record[8:], *([None] * (14 - len(record)))]
+    datum, scale, offset, b, d, resolution, year = [*record[8:], *([None] * (15 - len(record)))]
     return (
         (datum is None or isinstance(datum, str) and VERTICAL_DATUM.fullmatch(datum))
         and all(value is None or type(value) in (int, float) and math.isfinite(value) for value in (scale, offset, b, d))
         and (scale is None or scale > 0)
         and (resolution is None or valid_resolution(resolution))
         and (layer["resolution"] if resolution is None else resolution) in resolutions
+        and (year is None or type(year) is int and 1900 <= year <= 2100)
     )
 
 

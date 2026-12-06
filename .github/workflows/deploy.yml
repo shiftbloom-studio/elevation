@@ -27,6 +27,8 @@ on:
           - import-is
           - archive-regional
           - import-regional
+          - prepare-regional
+          - publish-regional
       regional_batch:
         description: Comma-separated Mapterhorn source IDs or an import preset
         required: false
@@ -45,12 +47,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.dataset == 'archive-regional' && 'elevation-regional-archive' || inputs.dataset == 'import-regional' && 'elevation-regional-import' || endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
+  group: ${{ endsWith(inputs.dataset, '-regional') && format('elevation-{0}-{1}', inputs.dataset, inputs.regional_release) || endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
   cancel-in-progress: false
 
 jobs:
   plan-regional:
-    if: inputs.dataset == 'archive-regional' || inputs.dataset == 'import-regional'
+    if: endsWith(inputs.dataset, '-regional')
     name: Plan the Mapterhorn regional archive and raster batches
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -73,7 +75,7 @@ jobs:
           REGIONAL_SOURCES: ${{ inputs.regional_sources }}
           REGIONAL_RELEASE: ${{ inputs.regional_release }}
         run: |
-          if [[ $REGIONAL_OPERATION == import-regional && ! $REGIONAL_RELEASE =~ ^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$ ]]; then
+          if [[ ! $REGIONAL_RELEASE =~ ^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$ ]]; then
             echo 'Choose a regional release ID starting with mapterhorn-regional-.'
             exit 1
           fi
@@ -93,7 +95,7 @@ jobs:
 
   archive-regional:
     needs: plan-regional
-    if: inputs.dataset == 'archive-regional' || inputs.dataset == 'import-regional'
+    if: endsWith(inputs.dataset, '-regional') && inputs.dataset != 'publish-regional'
     name: Transfer regional Mapterhorn archive ${{ matrix.source }} into R2
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -119,7 +121,7 @@ jobs:
 
   import-regional:
     needs: [plan-regional, archive-regional]
-    if: inputs.dataset == 'import-regional'
+    if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
     name: Import regional raster ${{ matrix.source }} shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -147,7 +149,7 @@ jobs:
 
   index-regional:
     needs: [plan-regional, import-regional]
-    if: inputs.dataset == 'import-regional'
+    if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
     name: Index the completed regional raster ${{ matrix.source }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -173,7 +175,7 @@ jobs:
 
   publish-regional:
     needs: [plan-regional, index-regional]
-    if: inputs.dataset == 'import-regional'
+    if: always() && !cancelled() && needs.plan-regional.result == 'success' && (inputs.dataset == 'publish-regional' || (inputs.dataset == 'import-regional' && needs.index-regional.result == 'success'))
     name: Publish and verify the regional release
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -272,7 +274,7 @@ jobs:
           python -u "scripts/data/$IMPORTER" verify
 
   deploy:
-    if: github.ref == 'refs/heads/main' && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
+    if: github.ref == 'refs/heads/main' && !endsWith(inputs.dataset, '-regional') && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:

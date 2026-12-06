@@ -3,6 +3,7 @@
 from functools import lru_cache
 import hashlib
 import math
+import re
 import warnings
 
 from pyproj import CRS, Geod, Transformer
@@ -20,6 +21,37 @@ HEIGHT_UNITS = {
     "foot": 0.3048, "feet": 0.3048, "ft": 0.3048,
     "us survey foot": 1200 / 3937, "us survey feet": 1200 / 3937, "us-ft": 1200 / 3937,
 }
+REVIEWED_DATUMS = {
+    ("au5e", 28352): ("GRS80", "0.06155,-0.01087,-0.04019,0.0394924,0.0327221,0.0328979,-0.009994"),
+    ("au5f", 28353): ("GRS80", "0.06155,-0.01087,-0.04019,0.0394924,0.0327221,0.0328979,-0.009994"),
+    ("itaosta", 23032): ("intl", "-84,-97,-117,0,0,0,0"),
+    ("lu", 2169): ("intl", "-189.6806,18.3463,-42.7695,-0.33746,-3.09264,2.53861,0.4598"),
+    ("sk", 5514): ("bessel", "485,169.5,483.8,7.786,4.398,4.103,0"),
+    ("us1aa", 26904): ("GRS80", "1,1,-1,0,0,0,0"),
+    ("us1ba", 26905): ("GRS80", "1,1,-1,0,0,0,0"),
+}
+YEAR_IN_USGS_NAME = re.compile(r"(?<![0-9])(?:19[5-9][0-9]|20[0-2][0-9])(?![0-9])")
+
+
+def reviewed_projection(source, code, projection):
+    datum = REVIEWED_DATUMS.get((source, int(code)))
+    if datum is None:
+        return projection
+    ellipsoid, terms = datum
+    # These source-area operations were matched to actual native cell centers.
+    definition = " ".join(
+        word for word in projection["definition"].split()
+        if not word.startswith(("+datum=", "+ellps=", "+towgs84=", "+nadgrids="))
+    )
+    return {**projection, "definition": f"{definition} +ellps={ellipsoid} +towgs84={terms}"}
+
+
+def usgs_survey_year(source, filename):
+    if source.startswith("us1"):
+        # USGS names identify the acquisition project and survey year.
+        years = YEAR_IN_USGS_NAME.findall(filename.split("_", maxsplit=4)[-1])
+        if years:
+            return max(map(int, years))
 
 
 def proj_terms(definition):
