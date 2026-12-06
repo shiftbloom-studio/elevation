@@ -4,6 +4,7 @@ export type Elevation = {
   resolution: number;
   dataset: string;
   verticalDatum: string;
+  sourceId?: string;
 };
 
 const storageKey = "elevation.lookup-cache.v1";

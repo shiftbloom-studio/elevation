@@ -24,9 +24,12 @@ export interface DatasetMetadata {
   producer: string;
   resolution: number;
   verticalDatum: string;
-  scope: 'global' | 'national' | 'sample';
+  scope: 'global' | 'national' | 'regional' | 'sample';
   attribution: string;
-  sources?: { id: string; producer: string; attribution: string; verticalDatum: string }[];
+  sources?: {
+    id: string; producer: string; attribution: string; verticalDatum: string;
+    name?: string; region?: string; license?: string;
+  }[];
 }
 
 interface Manifest {
@@ -80,21 +83,33 @@ export interface TerrainSample {
 }
 
 export class TerrainCatalog {
-  private readonly sources: TerrainSource[];
+  private readonly baseSources: TerrainSource[];
+  private readonly additionalSources?: (storage: TerrainStorage) => Promise<TerrainSource[]>;
+  private orderedSources?: TerrainSource[];
 
-  constructor(sources: TerrainSource[]) {
-    this.sources = [...sources].sort((a, b) => a.resolution - b.resolution);
+  constructor(sources: TerrainSource[], additionalSources?: (storage: TerrainStorage) => Promise<TerrainSource[]>) {
+    this.baseSources = [...sources];
+    this.additionalSources = additionalSources;
+  }
+
+  private async sourcesFor(storage: TerrainStorage) {
+    if (this.orderedSources) return this.orderedSources;
+    const additional = this.additionalSources ? await this.additionalSources(storage) : [];
+    this.orderedSources = [...this.baseSources, ...additional].sort((a, b) => a.resolution - b.resolution);
+    return this.orderedSources;
   }
 
   async metadata(storage: TerrainStorage): Promise<DatasetMetadata[]> {
-    const datasets = await Promise.all(this.sources.map((source) => source.metadata(storage)));
+    const sources = await this.sourcesFor(storage);
+    const datasets = await Promise.all(sources.map((source) => source.metadata(storage)));
     return datasets.filter((dataset) => dataset !== null);
   }
 
   async sample(locations: Location[], storage: TerrainStorage): Promise<(TerrainSample | null)[]> {
+    const sources = await this.sourcesFor(storage);
     const results: (TerrainSample | null)[] = locations.map(() => null);
     let remaining = locations.map((_, index) => index);
-    for (const source of this.sources) {
+    for (const source of sources) {
       if (!remaining.length) break;
       const { dataset, elevations, verticalDatums, provenance } = await source.sample(remaining.map((index) => locations[index]), storage);
       remaining = remaining.filter((index, offset) => {
@@ -191,11 +206,12 @@ export async function forEachTile<T>(groups: Map<string, T>, sample: (key: strin
   }));
 }
 
-export function readCell(tile: DataView, byteOffset: number): number | null {
+export function readCell(tile: DataView, byteOffset: number, scale = 1, offset = 0): number | null {
   const value = tile.getFloat32(byteOffset, true);
   if (Number.isNaN(value)) return null;
-  if (!Number.isFinite(value)) throw new Error('Invalid terrain sample');
-  return Math.round(value * 100) / 100;
+  const height = value * scale + offset;
+  if (!Number.isFinite(height)) throw new Error('Invalid terrain sample');
+  return Math.round(height * 100) / 100;
 }
 
 export class TerrainDataset implements TerrainSource {

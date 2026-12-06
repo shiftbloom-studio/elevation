@@ -46,7 +46,8 @@ def max_degree_bytes(width, height):
     return FIXED_HEADER.size + 4 * (blocks + 1) + blocks * MAX_BLOCK_BYTES
 
 
-def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg=None):
+def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg=None,
+                sample_scale=1.0, sample_offset=0.0, alpha_band=None):
     width, height = int(window.width), int(window.height)
     columns, rows = math.ceil(width / TILE_SIZE), math.ceil(height / TILE_SIZE)
     header_size = FIXED_HEADER.size + 4 * (rows * columns + 1)
@@ -58,7 +59,13 @@ def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg
         for y in range(0, height, TILE_SIZE):
             stripe = Window(window.col_off, window.row_off + y, width, min(TILE_SIZE, height - y))
             # The supported integer source samples are also exactly representable in Float32.
-            source = raster.read(1, window=stripe, masked=True, out_dtype="float32").filled(np.nan)
+            if sample_scale == 1 and sample_offset == 0:
+                source = raster.read(1, window=stripe, masked=True, out_dtype="float32").filled(np.nan)
+            else:
+                native = raster.read(1, window=stripe, masked=True, out_dtype="float64").filled(np.nan)
+                source = (native * sample_scale + sample_offset).astype("<f4")
+            if alpha_band is not None:
+                source[raster.read(alpha_band, window=stripe) == 0] = np.nan
             if np.isinf(source).any():
                 raise ReleaseError(f"Nonfinite terrain value in {raster.name}.")
             for x in range(0, width, TILE_SIZE):

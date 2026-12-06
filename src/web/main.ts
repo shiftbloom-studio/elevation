@@ -5,7 +5,12 @@ import { elevationGeneration, getSavedElevation, isElevation, saveElevation } fr
 import type { Elevation } from "./elevation-cache";
 import type { Point, createMap } from "./map";
 
-type Dataset = { id: string; scope: "sample" | "national" | "global"; resolution: number };
+type Dataset = {
+  id: string;
+  scope: "sample" | "national" | "regional" | "global";
+  resolution: number;
+  sources?: { id: string; name?: string; producer: string }[];
+};
 type LookupPayload = Partial<Elevation> & { error?: { code?: string } };
 type DatasetMetadata = { generation: string | null; expiresAt: number };
 
@@ -37,6 +42,7 @@ let germanyQuarterMetre: Dataset | undefined;
 let usDataset: Dataset | undefined;
 let icelandDataset: Dataset | undefined;
 let globalDataset: Dataset | undefined;
+let regionalSources = new Map<string, string>();
 let userHasSelected = false;
 let datasetMetadata: DatasetMetadata | undefined;
 let metadataRequest: Promise<DatasetMetadata> | undefined;
@@ -63,7 +69,7 @@ function showResult(state: "loading" | "error" | "success", message: string, val
 function unavailableMessage(code: string | undefined) {
   switch (code) {
     case "NO_DATA":
-      return austrianDataset?.scope === "sample" && !globalDataset && !usDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset
+      return austrianDataset?.scope === "sample" && !globalDataset && !usDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset && !regionalSources.size
         ? "No terrain data at this point in the Vienna sample. Try 48.2082, 16.3738."
         : "No terrain data is available for this point.";
     case "DATA_UNAVAILABLE":
@@ -118,6 +124,8 @@ async function lookup(point: Point, revealOnMap: boolean) {
       const source = payload.dataset === "usgs3dep13" ? "USGS terrain grid"
         : payload.dataset === "is-dem" ? "Icelandic terrain grid"
         : payload.dataset === "de-dgm1" || payload.dataset === "de-dgm025" ? "German terrain grid"
+        : typeof payload.dataset === "string" && payload.dataset.startsWith("mapterhorn-")
+          ? regionalSources.get(payload.sourceId ?? "") ?? "Mapterhorn terrain grid"
         : payload.dataset === "glo30" ? "Copernicus surface grid" : "terrain grid";
       const resolution = typeof payload.resolution === "number" ? `${payload.resolution} m ${source}` : "Metres";
       const datumLabel = verticalDatum === "source-defined" ? "Source vertical datum" : verticalDatum;
@@ -137,7 +145,7 @@ async function lookup(point: Point, revealOnMap: boolean) {
 
 function mapSelection({ latitude, longitude }: Point) {
   userHasSelected = true;
-  // Seven decimal places retain sufficient precision for the 1 m source grid.
+  // Seven decimal places retain sufficient precision for the sub-metre source grids.
   latitudeInput.value = latitude.toFixed(7);
   longitudeInput.value = longitude.toFixed(7);
   void lookup({ latitude: latitudeInput.valueAsNumber, longitude: longitudeInput.valueAsNumber }, false);
@@ -163,7 +171,7 @@ async function initializeMap() {
 
 function setInitialMapView() {
   if (userHasSelected) return;
-  if (globalDataset || usDataset || germanyDataset || germanyQuarterMetre || icelandDataset) map?.showWorldwide();
+  if (globalDataset || usDataset || germanyDataset || germanyQuarterMetre || icelandDataset || regionalSources.size) map?.showWorldwide();
   else if (austrianDataset?.scope === "sample") map?.showViennaSample();
 }
 
@@ -174,7 +182,9 @@ function showDatasetCoverage(datasets: Dataset[]) {
   usDataset = datasets.find((dataset) => dataset.id === "usgs3dep13");
   icelandDataset = datasets.find((dataset) => dataset.id === "is-dem");
   globalDataset = datasets.find((dataset) => dataset.id === "glo30");
-  if (!austrianDataset && !usDataset && !globalDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset) {
+  const regional = datasets.filter((dataset) => dataset.scope === "regional");
+  regionalSources = new Map(regional.flatMap(({ sources }) => sources ?? []).map(({ id, name, producer }) => [id, name || producer]));
+  if (!austrianDataset && !usDataset && !globalDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset && !regional.length) {
     throw new Error("Dataset inactive");
   }
 
@@ -186,11 +196,12 @@ function showDatasetCoverage(datasets: Dataset[]) {
   if (germanyDataset) descriptions.push(`Germany · ${germanyDataset.resolution} m terrain grid · Mapterhorn`);
   if (germanyQuarterMetre) descriptions.push(`Baden-Württemberg · ${germanyQuarterMetre.resolution} m terrain grid · Mapterhorn`);
   if (austrianDataset) descriptions.push(`${regionalName} · ${austrianDataset.resolution} m terrain grid · BEV via Mapterhorn`);
+  if (regional.length) descriptions.push(`${regionalSources.size} regional terrain sources · Mapterhorn`);
   const activeRegions = [
     usDataset && "United States", icelandDataset && "Iceland", (germanyDataset || germanyQuarterMetre) && "Germany",
     austrianDataset && regionalName,
   ];
-  mapArea.textContent = globalDataset ? "Worldwide" : activeRegions.filter(Boolean).join(" and ");
+  mapArea.textContent = globalDataset ? "Worldwide" : regional.length ? "Regional coverage" : activeRegions.filter(Boolean).join(" and ");
   coverage.textContent = descriptions.join(" / ");
 }
 

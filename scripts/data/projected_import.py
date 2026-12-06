@@ -24,7 +24,7 @@ ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
 MAX_RASTER_BYTES = 5_000_000_000
 
 
-def archive_rows(client, archive):
+def archive_rows(client, archive, maximum_tiff_bytes=MAX_RASTER_BYTES):
     response = client.get_object(Bucket=BUCKET, Key=archive.index_key)
     with closing(response["Body"]) as body:
         if not 1 <= response["ContentLength"] <= MAX_INDEX_BYTES:
@@ -44,7 +44,7 @@ def archive_rows(client, archive):
         if (
             not isinstance(name, str) or not re.fullmatch(r"files/[^/]+\.tiff?", name, flags=re.IGNORECASE)
             or name in names or type(offset) is not int or type(size) is not int
-            or not 1 <= size <= MAX_RASTER_BYTES or offset < end or offset % 512 or offset + size > archive.size
+            or not 1 <= size <= maximum_tiff_bytes or offset < end or offset % 512 or offset + size > archive.size
         ):
             raise ReleaseError(f"Invalid or duplicate TIFF in {archive.name}.")
         names.add(name)

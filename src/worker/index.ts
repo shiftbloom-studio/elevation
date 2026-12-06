@@ -12,12 +12,14 @@ interface Env {
   US_DATASET_RELEASE?: string;
   DE_DATASET_RELEASE?: string;
   IS_DATASET_RELEASE?: string;
+  MAPTERHORN_DATASET_RELEASE?: string;
   CF_VERSION_METADATA?: WorkerVersionMetadata;
   API_RATE: RateLimit;
 }
 
 let terrain: {
-  release: string; globalRelease?: string; usRelease?: string; deRelease?: string; isRelease?: string; catalog: TerrainCatalog;
+  release: string; globalRelease?: string; usRelease?: string; deRelease?: string; isRelease?: string; regionalRelease?: string;
+  catalog: TerrainCatalog;
 } | undefined;
 
 function requesterKey(request: Request): string {
@@ -68,12 +70,13 @@ export default {
     const key = requesterKey(request);
     const {
       DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease, DE_DATASET_RELEASE: deRelease,
-      IS_DATASET_RELEASE: isRelease,
+      IS_DATASET_RELEASE: isRelease, MAPTERHORN_DATASET_RELEASE: regionalRelease,
     } = env;
     return handleApi(request, {
       catalog: () => {
         if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease ||
-            terrain.usRelease !== usRelease || terrain.deRelease !== deRelease || terrain.isRelease !== isRelease) {
+            terrain.usRelease !== usRelease || terrain.deRelease !== deRelease || terrain.isRelease !== isRelease ||
+            terrain.regionalRelease !== regionalRelease) {
           const sources = [
             new TerrainDataset(release),
             ...(deRelease ? new ProjectedTerrain('germany', deRelease).sources() : []),
@@ -81,11 +84,13 @@ export default {
             ...(isRelease ? new ProjectedTerrain('iceland', isRelease).sources() : []),
             ...(globalRelease ? [new PackedDegreeDataset('glo30', globalRelease)] : []),
           ];
-          terrain = { release, globalRelease, usRelease, deRelease, isRelease, catalog: new TerrainCatalog(sources) };
+          const regional = regionalRelease ? new ProjectedTerrain('regional', regionalRelease) : undefined;
+          const catalog = new TerrainCatalog(sources, regional && ((storage) => regional.regionalSources(storage)));
+          terrain = { release, globalRelease, usRelease, deRelease, isRelease, regionalRelease, catalog };
         }
         return terrain.catalog;
       },
-      cacheGeneration: JSON.stringify([env.CF_VERSION_METADATA?.id, release, deRelease, usRelease, isRelease, globalRelease]),
+      cacheGeneration: JSON.stringify([env.CF_VERSION_METADATA?.id, release, deRelease, usRelease, isRelease, globalRelease, regionalRelease]),
       storage: new R2TerrainStorage(env.TERRAIN, origin, context),
       allow: async (count) => (await env.API_RATE.limit({ key, delta: 2 + count })).success,
     });

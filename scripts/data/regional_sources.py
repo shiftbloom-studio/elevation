@@ -10,9 +10,9 @@ import sys
 
 SOURCE_PATH = Path(__file__).with_name("regional-sources.json")
 PILOT = (
-    "aalv", "aatw", "au5a", "au5b", "au5d", "au5e", "au5f", "dkfaroe", "es5d", "frrgealti1stpm",
+    "aalv", "aatw", "at10", "atburgenland", "au5a", "au5b", "au5d", "au5e", "au5f", "dkfaroe", "es5d", "frrgealti1stpm",
     "frrgealti1mayotte", "ittrentino", "nlcaribischa", "nlcaribischb", "nlcaribischc",
-    "ptmadeira", "rw",
+    "ptmadeira",
 )
 
 
@@ -50,6 +50,10 @@ def selected_sources(selection, entries):
 
 def shard_count(entry):
     return min(48, max(1, math.ceil(entry["size"] / 8_000_000_000)))
+
+
+def raster_release(entry):
+    return f"mh-{entry['source']}-{entry['md5'][:12]}"
 
 
 def matrix(batch, publication, operation):
