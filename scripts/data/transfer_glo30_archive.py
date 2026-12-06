@@ -9,6 +9,8 @@ import hashlib
 import http.client
 import json
 import math
+from pathlib import Path
+import re
 import sys
 import tarfile
 import time
@@ -25,6 +27,7 @@ class Archive:
     md5: str
     tiff_count: int
     etag: str
+    mirror_etag: str | None = None
 
     @property
     def key(self):
@@ -37,8 +40,9 @@ class Archive:
     @property
     def urls(self):
         return (
-            f"https://download.mapterhorn.com/sources/{self.name}.tar",
-            f"https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/{self.name}.tar",
+            (f"https://download.mapterhorn.com/sources/{self.name}.tar", self.etag),
+            (f"https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/{self.name}.tar",
+             self.mirror_etag or self.etag),
         )
 
     @property
@@ -55,6 +59,7 @@ USGS3DEP13 = Archive(
     1_392, '"d8410eee4e4a1dd547033ee6c8bbc607-5740"',
 )
 ARCHIVES = {archive.name: archive for archive in (GLO30, USGS3DEP13)}
+GERMANY_SOURCES_PATH = Path(__file__).with_name("germany-sources.json")
 BUCKET = "elevation-at"
 MIB = 1024 * 1024
 MAX_INDEX_BYTES = 16 * MIB
@@ -68,6 +73,27 @@ SOURCE_HEADERS = {
 
 class TransferError(Exception):
     pass
+
+
+def germany_sources():
+    entries = json.loads(GERMANY_SOURCES_PATH.read_bytes())
+    sources = {}
+    for entry in entries:
+        source = entry["source"]
+        if (
+            not re.fullmatch(r"de[a-z0-9]+", source) or source in sources
+            or type(entry["size"]) is not int or entry["size"] <= 0
+            or not re.fullmatch(r"[a-f0-9]{32}", entry["md5"])
+            or type(entry["tiffCount"]) is not int or entry["tiffCount"] <= 0
+            or not all(re.fullmatch(r'"[a-f0-9]{32}(?:-\d+)?"', entry[field]) for field in ("etag", "mirrorEtag"))
+        ):
+            raise TransferError(f"Invalid pinned metadata for Mapterhorn source {source}.")
+        sources[source] = entry
+    return sources
+
+
+def germany_archive(entry):
+    return Archive(entry["source"], entry["size"], entry["md5"], entry["tiffCount"], entry["etag"], entry["mirrorEtag"])
 
 
 def pax_fields(data):
@@ -202,12 +228,12 @@ def source_range(archive, start, end):
     length = end - start + 1
     last_error = None
     for attempt in range(6):
-        url = archive.urls[attempt % len(archive.urls)]
-        request = urllib.request.Request(url, headers={**SOURCE_HEADERS, "If-Match": archive.etag, "Range": f"bytes={start}-{end}"})
+        url, etag = archive.urls[attempt % len(archive.urls)]
+        request = urllib.request.Request(url, headers={**SOURCE_HEADERS, "If-Match": etag, "Range": f"bytes={start}-{end}"})
         try:
             with urllib.request.urlopen(request, timeout=90) as response:
                 if (response.status != 206 or response.geturl() != url
-                        or response.headers.get("ETag") != archive.etag
+                        or response.headers.get("ETag") != etag
                         or response.headers.get("Content-Range") != f"bytes {start}-{end}/{archive.size}"
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise TransferError("incorrect range response or snapshot validator")
@@ -412,11 +438,18 @@ def make_client(workers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", choices=ARCHIVES, default="glo30")
+    parser.add_argument("--source", default="glo30", help="Pinned Mapterhorn source ID")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--part-mib", type=int, default=128)
     options = parser.parse_args()
-    archive = ARCHIVES[options.source]
+    archive = ARCHIVES.get(options.source)
+    if not archive:
+        try:
+            archive = germany_archive(germany_sources()[options.source])
+        except KeyError:
+            parser.error(f"Unknown Mapterhorn source {options.source!r}.")
+        except (OSError, ValueError, TransferError) as error:
+            parser.error(f"Could not load the pinned German archive catalog ({type(error).__name__}).")
     part_bytes = options.part_mib * MIB
     if (not 1 <= options.workers <= 16 or not 5 <= options.part_mib <= 512
             or options.workers * options.part_mib > 2048 or math.ceil(archive.size / part_bytes) > 10_000):
