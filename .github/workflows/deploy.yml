@@ -194,6 +194,7 @@ jobs:
           REGIONAL_RELEASE: ${{ inputs.regional_release }}
           REGIONAL_SOURCES: ${{ needs.plan-regional.outputs.sources }}
         run: |
+          python -u scripts/data/prepare_ostn15.py publish --when-sources "$REGIONAL_SOURCES"
           python -u scripts/data/import_regional.py publish --release "$REGIONAL_RELEASE" --sources "$REGIONAL_SOURCES"
           python -u scripts/data/import_regional.py verify --release "$REGIONAL_RELEASE"
 
@@ -371,6 +372,7 @@ jobs:
           fi
           if [[ -n ${MAPTERHORN_DATASET_RELEASE:-} ]]; then
             python -u scripts/data/import_regional.py verify --release "$MAPTERHORN_DATASET_RELEASE"
+            python -u scripts/data/prepare_ostn15.py verify --when-release "$MAPTERHORN_DATASET_RELEASE"
           fi
       - run: npm ci
       - name: Verify the Worker API with live R2 data
