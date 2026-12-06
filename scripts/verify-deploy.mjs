@@ -64,6 +64,7 @@ function checkElevation(result, expected, tolerance) {
 async function verifyLookups(request) {
   const vienna = { latitude: 48.2082, longitude: 16.3738 };
   const berlin = { latitude: 52.52, longitude: 13.405 };
+  const munich = { latitude: 48.1351, longitude: 11.582 };
   const antarctica = { latitude: -89.5, longitude: -177.5 };
   const ocean = { latitude: 0.1, longitude: -140.1 };
   const pointResponse = await request(`/api/elevation?lat=${vienna.latitude}&lon=${vienna.longitude}`);
@@ -71,7 +72,7 @@ async function verifyLookups(request) {
   const point = await pointResponse.json();
   verifyDataset(point, { ...austrianDataset, ...vienna, unit: 'm', elevation: 171.7 });
 
-  const batchLocations = GLOBAL_DATASET_RELEASE ? [berlin, vienna, ocean, antarctica] : [berlin, vienna];
+  const batchLocations = GLOBAL_DATASET_RELEASE ? [berlin, vienna, ocean, antarctica, munich] : [berlin, vienna];
   const batchResponse = await request('/api/elevation', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locations: batchLocations }),
   });
@@ -88,6 +89,8 @@ async function verifyLookups(request) {
   assert.equal(results[2].error?.code, 'NO_DATA');
   verifyDataset(results[3], { ...globalDataset, ...antarctica, unit: 'm' });
   checkElevation(results[3], 2895.53, 0.02);
+  verifyDataset(results[4], { ...globalDataset, ...munich, unit: 'm' });
+  checkElevation(results[4], 515.87, 0.02);
 }
 
 async function rclone(...args) {

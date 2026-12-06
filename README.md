@@ -47,12 +47,9 @@ Run the **Deploy Elevation** GitHub Actions workflow on `main` to deploy with th
 Wrangler authenticates with an account API token scoped to the `elevation` Worker, since `wrangler login` does not support Worker-scoped permissions. Keep both values out of the repository. The custom domain is managed in the Cloudflare dashboard, so `wrangler.jsonc` has no `routes` and a deploy leaves the domain unchanged.
 
 ```sh
-export CLOUDFLARE_API_TOKEN=<worker-scoped-api-token>
-export CLOUDFLARE_ACCOUNT_ID=<account-id>
 python scripts/data/import_at1.py download
 python scripts/data/import_at1.py national
 python scripts/data/import_at1.py publish .data/at1-2025-v1 --archive .data/source/at1.tar --remote elevation:elevation-at
-npm run deploy
 ```
 
 The archive alone is 109.5 GiB. Keep space for the derived blocks as well. The publisher preserves the original archive, verifies the derived objects and writes the manifest last. Use a fresh release ID for any change to the source, layout or encoding, and update `DATASET_RELEASE` in `wrangler.jsonc` as part of the rollout. Activate the new release only after its manifest is present and retain the prior prefix for rollback. [Importer and object format](scripts/data/README.md)
