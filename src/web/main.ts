@@ -10,7 +10,7 @@ type Elevation = {
   verticalDatum: string;
 };
 
-type Dataset = { scope: "sample" | "national"; resolution: number };
+type Dataset = { scope: "sample" | "national" | "global"; resolution: number };
 
 function element<T extends HTMLElement>(id: string) {
   const target = document.getElementById(id);
@@ -34,7 +34,8 @@ let map: ReturnType<typeof createMap> | undefined;
 let selected: Point = { latitude: latitudeInput.valueAsNumber, longitude: longitudeInput.valueAsNumber };
 let request: AbortController | undefined;
 let requestSequence = 0;
-let dataset: Dataset | undefined;
+let regionalDataset: Dataset | undefined;
+let globalDataset: Dataset | undefined;
 let userHasSelected = false;
 
 function mapMessage(message: string) {
@@ -59,7 +60,7 @@ function showResult(state: "loading" | "error" | "success", message: string, val
 function unavailableMessage(code: string | undefined) {
   switch (code) {
     case "NO_DATA":
-      return dataset?.scope === "sample"
+      return regionalDataset?.scope === "sample" && !globalDataset
         ? "No terrain data at this point in the Vienna sample. Try 48.2082, 16.3738."
         : "No terrain data is available for this point.";
     case "DATA_UNAVAILABLE":
@@ -88,8 +89,10 @@ async function lookup(point: Point, revealOnMap: boolean) {
     if (sequence !== requestSequence) return;
 
     if (response.ok && typeof payload.elevation === "number" && Number.isFinite(payload.elevation) && payload.unit === "m") {
-      const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "EVRF2000 Austria" : payload.verticalDatum;
-      const detail = verticalDatum ? `Metres · ${verticalDatum}` : "Metres";
+      const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "EVRF2000 Austria"
+        : payload.verticalDatum === "EPSG:3855" ? "EGM2008" : payload.verticalDatum;
+      const resolution = typeof payload.resolution === "number" ? `${payload.resolution} m grid` : "Metres";
+      const detail = verticalDatum ? `${resolution} · ${verticalDatum}` : resolution;
       showResult("success", detail, payload.elevation);
     } else {
       const code = response.status === 429 ? "RATE_LIMITED" : payload.error?.code;
@@ -121,7 +124,7 @@ async function initializeMap() {
   try {
     const { createMap } = await import("./map");
     map = createMap(element("terrain-map"), mapSelection, mapMessage);
-    if (dataset?.scope === "sample" && !userHasSelected) map.showViennaSample();
+    setInitialMapView();
     map.setPoint(selected, userHasSelected);
     if (!elevationUnit.hidden) map.setReading(`${elevationValue.textContent} m`);
   } catch {
@@ -129,25 +132,31 @@ async function initializeMap() {
   }
 }
 
+function setInitialMapView() {
+  if (userHasSelected) return;
+  if (globalDataset) map?.showWorldwide();
+  else if (regionalDataset?.scope === "sample") map?.showViennaSample();
+}
+
 async function initializeDataset() {
   try {
     const response = await fetch("/api", { signal: AbortSignal.timeout(8_000) });
     if (!response.ok) throw new Error("Dataset metadata unavailable");
-    const payload: { dataset?: Dataset | null } = await response.json();
-    if (!payload.dataset || !["sample", "national"].includes(payload.dataset.scope)) {
-      throw new Error("Dataset inactive");
-    }
+    const payload: { dataset?: Dataset; datasets?: Dataset[] } = await response.json();
+    const datasets = payload.datasets ?? (payload.dataset ? [payload.dataset] : []);
+    regionalDataset = datasets.find((dataset) => dataset.scope === "sample" || dataset.scope === "national");
+    globalDataset = datasets.find((dataset) => dataset.scope === "global");
+    if (!regionalDataset && !globalDataset) throw new Error("Dataset inactive");
 
-    dataset = payload.dataset;
-    mapArea.textContent = dataset.scope === "sample" ? "Vienna sample" : "Austria";
-    coverage.textContent = dataset.scope === "sample"
-      ? "Vienna sample · 1 m terrain grid · BEV via Mapterhorn"
-      : "Austria · 1 m terrain grid · BEV via Mapterhorn";
+    const regionalName = regionalDataset?.scope === "sample" ? "Vienna sample" : "Austria";
+    const descriptions = [];
+    if (globalDataset) descriptions.push(`Worldwide · ${globalDataset.resolution} m Copernicus elevation grid`);
+    if (regionalDataset) descriptions.push(`${regionalName} · ${regionalDataset.resolution} m terrain grid · BEV via Mapterhorn`);
+    mapArea.textContent = globalDataset ? "Worldwide" : regionalName;
+    coverage.textContent = descriptions.join(" / ");
 
-    if (!userHasSelected) {
-      if (dataset.scope === "sample") map?.showViennaSample();
-      void lookup(selected, false);
-    }
+    setInitialMapView();
+    if (!userHasSelected) void lookup(selected, false);
   } catch {
     coverage.textContent = "Elevation data is currently unavailable.";
     if (requestSequence === 0) showResult("error", unavailableMessage("DATA_UNAVAILABLE"));

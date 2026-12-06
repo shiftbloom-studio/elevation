@@ -42,7 +42,7 @@ export function createMap(
   markerElement.append(markerReading);
   const marker = new Marker({ element: markerElement, anchor: "bottom" });
   const canvas = map.getCanvas();
-  canvas.setAttribute("aria-label", "Map of Austria. Use the arrow keys to pan and Enter to look up the map centre.");
+  canvas.setAttribute("aria-label", "Elevation map. Use the arrow keys to pan and Enter to look up the map centre.");
   canvas.setAttribute("aria-describedby", "map-help");
 
   const timer = window.setTimeout(() => {
@@ -67,6 +67,9 @@ export function createMap(
   });
 
   return {
+    showWorldwide() {
+      map.fitBounds([[-179, -67], [179, 80]], { padding: 18, duration: 0 });
+    },
     showViennaSample() {
       map.fitBounds([[...VIENNA_SAMPLE_BOUNDS[0]], [...VIENNA_SAMPLE_BOUNDS[1]]], { padding: 38, duration: 0 });
     },

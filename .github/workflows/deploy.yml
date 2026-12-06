@@ -5,29 +5,99 @@ on:
   workflow_dispatch:
     inputs:
       dataset:
-        description: Terrain release to serve
+        description: Terrain deployment or import operation
         required: true
         type: choice
         default: national
         options:
           - national
           - sample
+          - global
+          - archive-global
+          - import-global
 
 permissions:
   contents: read
 
 concurrency:
-  group: elevation-deploy
+  group: ${{ (inputs.dataset == 'archive-global' || inputs.dataset == 'import-global') && 'elevation-global-import' || 'elevation-deploy' }}
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
+  archive-global:
+    if: inputs.dataset == 'archive-global' || inputs.dataset == 'import-global'
+    name: Transfer the original Mapterhorn GLO-30 archive into R2
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'boto3==1.44.18' 'botocore==1.44.18'
+      - name: Stream, verify, and index the archive
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+        run: python -u scripts/data/transfer_glo30_archive.py --workers 16 --part-mib 128
+
+  import-global:
+    needs: archive-global
+    if: inputs.dataset == 'import-global'
+    name: Import global raster shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 24
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/data/requirements.txt
+      - name: Transfer the shard into R2
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          SHARD: ${{ matrix.shard }}
+        run: python -u scripts/data/import_glo30.py import --shard "$SHARD" --shards 24
+
+  publish-global:
+    needs: import-global
+    name: Publish and verify the global release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/data/requirements.txt
+      - name: Publish and verify the complete R2 release
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+        run: |
+          python -u scripts/data/import_glo30.py publish
+          python -u scripts/data/import_glo30.py verify
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && inputs.dataset != 'archive-global' && inputs.dataset != 'import-global'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     env:
-      DATASET_SCOPE: ${{ inputs.dataset }}
+      DATASET_SCOPE: ${{ inputs.dataset == 'sample' && 'sample' || 'national' }}
       DATASET_RELEASE: ${{ inputs.dataset == 'sample' && 'at1-vienna-sample-v1' || 'at1-2025-v1' }}
+      GLOBAL_RELEASE: glo30-mapterhorn-v1
       ELEVATION_ORIGIN: https://elevation.shiftbloom.studio
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +140,12 @@ jobs:
             if (!bootstrap) throw new Error('Sample activation requires the bootstrap Worker or an active sample.');
           }
           JS
+      - name: Select the global release
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
+          OPERATION: ${{ inputs.dataset }}
+        run: node scripts/verify-deploy.mjs select "$OPERATION"
       - name: Install rclone
         run: |
           archive=rclone-v1.76.0-linux-amd64.zip
@@ -88,52 +164,45 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
         run: python scripts/data/r2_release.py "$DATASET_SCOPE"
+      - name: Verify the global R2 release
+        if: env.GLOBAL_DATASET_RELEASE != ''
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+        run: |
+          python -m pip install -r scripts/data/requirements.txt
+          python -u scripts/data/import_glo30.py verify
       - run: npm ci
+      - name: Verify the Worker API with live R2 data
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          PYTHONPATH: scripts/data
+        run: |
+          python - <<'PY'
+          import os
+          from r2_release import rclone_environment
+
+          environment = rclone_environment()
+          for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'ELEVATION_ORIGIN'):
+              if name in os.environ:
+                  environment[name] = os.environ[name]
+          os.execvpe('node', ['node', 'scripts/verify-deploy.mjs', 'raster'], environment)
+          PY
       - name: Deploy the Worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
-        run: npm run deploy -- --var "DATASET_RELEASE:$DATASET_RELEASE"
-      - name: Verify the deployed API
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/elevation-deploy.ndjson
         run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { setTimeout as sleep } from 'node:timers/promises';
-          const { DATASET_SCOPE, DATASET_RELEASE, ELEVATION_ORIGIN } = process.env;
-          const request = (path, init) => fetch(new URL(path, ELEVATION_ORIGIN), {
-            ...init, headers: { Accept: 'application/json', ...init?.headers },
-            redirect: 'error', signal: AbortSignal.timeout(10_000),
-          });
-          let metadata;
-          let lastResponse;
-          for (let attempt = 0; attempt < 12; attempt++) {
-            const response = await request('/api');
-            lastResponse = `${response.status} (Ray ${response.headers.get('cf-ray') ?? 'unavailable'})`;
-            if (response.ok) {
-              metadata = await response.json();
-              if (metadata.dataset?.release === DATASET_RELEASE) break;
-            }
-            await sleep(5000);
-          }
-          assert.equal(metadata?.dataset?.release, DATASET_RELEASE, `Release check failed. Last HTTP status ${lastResponse}`);
-          assert.equal(metadata.dataset.scope, DATASET_SCOPE);
-          assert.equal(metadata.dataset.verticalDatum, 'EPSG:9274');
-          const point = await request('/api/elevation?lat=48.2082&lon=16.3738');
-          assert.equal(point.status, 200);
-          const result = await point.json();
-          assert.equal(result.elevation, 171.7);
-          assert.equal(result.unit, 'm');
-          const batch = await request('/api/elevation', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ locations: [
-              { latitude: 48.2082, longitude: 16.3738 },
-              { latitude: 52.52, longitude: 13.405 },
-            ] }),
-          });
-          assert.equal(batch.status, 200);
-          const { results } = await batch.json();
-          assert.equal(results.length, 2);
-          assert.deepEqual(results[0], result);
-          assert.equal(results[1].error.code, 'NO_DATA');
-          console.log(`Verified ${DATASET_RELEASE} on ${ELEVATION_ORIGIN}`);
-          JS
+          args=(--var "DATASET_RELEASE:$DATASET_RELEASE")
+          if [[ -n ${GLOBAL_DATASET_RELEASE:-} ]]; then
+            args+=(--var "GLOBAL_DATASET_RELEASE:$GLOBAL_DATASET_RELEASE")
+          fi
+          npm run deploy -- "${args[@]}"
+      - name: Verify the deployed API
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/elevation-deploy.ndjson
+        run: node scripts/verify-deploy.mjs deployed

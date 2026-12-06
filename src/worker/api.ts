@@ -1,6 +1,6 @@
 import { ByteLimitError, readBytes } from '../core/bytes.ts';
 import { isRecord } from '../core/terrain.ts';
-import type { DatasetMetadata, Location, TerrainDataset, TerrainStorage } from '../core/terrain.ts';
+import type { DatasetMetadata, Location, TerrainCatalog, TerrainStorage } from '../core/terrain.ts';
 
 const MAX_LOCATIONS = 32;
 const MAX_BODY_BYTES = 8192;
@@ -17,7 +17,7 @@ const responseHeaders = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-const noData = { code: 'NO_DATA', message: 'No terrain data is available at this location in the active release.' };
+const noData = { code: 'NO_DATA', message: 'No terrain data is available at this location.' };
 
 class ApiError extends Error {
   readonly status: number;
@@ -33,7 +33,7 @@ class ApiError extends Error {
 }
 
 interface ApiServices {
-  dataset: () => TerrainDataset;
+  catalog: () => TerrainCatalog;
   storage: TerrainStorage;
   allow: (count: number) => Promise<boolean>;
 }
@@ -132,8 +132,8 @@ export async function handleApi(request: Request, services: ApiServices): Promis
     if (metadata) {
       if (!await services.allow(1)) throw rateLimited();
       if (url.search) throw invalidRequest('This route does not accept query parameters.');
-      const dataset = await services.dataset().metadata(services.storage);
-      return json({ dataset, limits: { maxLocations: MAX_LOCATIONS } });
+      const datasets = await services.catalog().metadata(services.storage);
+      return json({ dataset: datasets[0], datasets, limits: { maxLocations: MAX_LOCATIONS } });
     }
 
     const single = request.method === 'GET';
@@ -146,15 +146,15 @@ export async function handleApi(request: Request, services: ApiServices): Promis
       throw error;
     }
     if (!await services.allow(locations.length)) throw rateLimited();
-    const { dataset, elevations } = await services.dataset().sample(locations, services.storage);
+    const samples = await services.catalog().sample(locations, services.storage);
     if (single) {
-      const elevation = elevations[0];
-      if (elevation === null) return json({ error: noData }, 404);
-      return json(result(locations[0], elevation, dataset));
+      const sample = samples[0];
+      if (!sample) return json({ error: noData }, 404);
+      return json(result(locations[0], sample.elevation, sample.dataset));
     }
     return json({ results: locations.map((location, index) => {
-      const elevation = elevations[index];
-      return elevation === null ? { ...location, error: noData } : result(location, elevation, dataset);
+      const sample = samples[index];
+      return sample ? result(location, sample.elevation, sample.dataset) : { ...location, error: noData };
     }) });
   } catch (error) {
     if (error instanceof ApiError) return json({ error: { code: error.code, message: error.message } }, error.status, error.headers);

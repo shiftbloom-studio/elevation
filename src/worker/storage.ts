@@ -1,6 +1,6 @@
 import { readBytes } from '../core/bytes.ts';
 import { MANIFEST_MAX_BYTES, TILE_BYTES, TILE_MAX_COMPRESSED_BYTES } from '../core/terrain.ts';
-import type { TerrainStorage } from '../core/terrain.ts';
+import type { TerrainStorage, TileRange } from '../core/terrain.ts';
 
 async function decodeTile(bytes: Uint8Array<ArrayBuffer>): Promise<DataView> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -30,8 +30,17 @@ export class R2TerrainStorage implements TerrainStorage {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
   }
 
-  async readTile(key: string): Promise<DataView> {
-    const cacheKey = new Request(`${this.origin}/__terrain_cache/${key}`);
+  async readHeader(key: string, length: number): Promise<{ header: DataView; size: number }> {
+    const object = await this.bucket.get(key, { range: { offset: 0, length } });
+    if (!object) throw new Error('Expected terrain header unavailable');
+    const bytes = await readBytes(object.body, length);
+    if (bytes.byteLength !== Math.min(length, object.size)) throw new Error('Invalid terrain header length');
+    return { header: new DataView(bytes.buffer), size: object.size };
+  }
+
+  async readTile(key: string, range?: TileRange): Promise<DataView> {
+    const suffix = range ? `/range/${range.offset}-${range.length}` : '';
+    const cacheKey = new Request(`${this.origin}/__terrain_cache/${key}${suffix}`);
     let cache: Cache | undefined;
     try {
       cache = await caches.open('elevation-terrain-v1');
@@ -41,12 +50,13 @@ export class R2TerrainStorage implements TerrainStorage {
       // The private bucket is authoritative even when edge cache is unavailable.
     }
 
-    const object = await this.bucket.get(key);
-    if (!object || object.size > TILE_MAX_COMPRESSED_BYTES) {
+    const object = range ? await this.bucket.get(key, { range }) : await this.bucket.get(key);
+    if (!object || (range ? range.offset + range.length > object.size : object.size > TILE_MAX_COMPRESSED_BYTES)) {
       await object?.body.cancel();
       throw new Error('Expected terrain tile unavailable');
     }
-    const bytes = await readBytes(object.body, TILE_MAX_COMPRESSED_BYTES);
+    const bytes = await readBytes(object.body, range?.length ?? TILE_MAX_COMPRESSED_BYTES);
+    if (range && bytes.byteLength !== range.length) throw new Error('Invalid terrain block length');
     const tile = await decodeTile(bytes);
     if (cache) {
       const cacheResponse = new Response(bytes, {

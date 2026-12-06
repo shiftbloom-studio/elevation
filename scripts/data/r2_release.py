@@ -55,7 +55,7 @@ def verify_token_at(path, token):
     return token_id
 
 
-def rclone_environment():
+def r2_credentials():
     account_id = os.environ.get("CF_ACCOUNT_ID", "").lower()
     token = os.environ.get("R2_BUCKET_EDIT_API_KEY", "")
     if not ACCOUNT_ID.fullmatch(account_id) or not API_TOKEN.fullmatch(token):
@@ -72,10 +72,14 @@ def rclone_environment():
         token_id = verify_token_at("/client/v4/user/tokens/verify", token)
     if token_id is None:
         raise ReleaseError("Cloudflare could not verify the R2 API token.")
+    # Cloudflare uses the verified token ID and SHA-256 token value as S3 credentials.
+    return endpoint, token_id, hashlib.sha256(token.encode("ascii")).hexdigest()
 
+
+def rclone_environment():
+    endpoint, access_key, secret_key = r2_credentials()
     inherited = {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG"}
     environment = {key: value for key, value in os.environ.items() if key.upper() in inherited}
-    # Cloudflare uses the verified token ID and SHA-256 token value as S3 credentials.
     # Give the child only the derived pair and use no persistent rclone config.
     environment.update({
         "RCLONE_CONFIG": "notfound",
@@ -83,8 +87,8 @@ def rclone_environment():
         "RCLONE_CONFIG_ELEVATION_PROVIDER": "Cloudflare",
         "RCLONE_CONFIG_ELEVATION_REGION": "auto",
         "RCLONE_CONFIG_ELEVATION_ENDPOINT": endpoint,
-        "RCLONE_CONFIG_ELEVATION_ACCESS_KEY_ID": token_id,
-        "RCLONE_CONFIG_ELEVATION_SECRET_ACCESS_KEY": hashlib.sha256(token.encode("ascii")).hexdigest(),
+        "RCLONE_CONFIG_ELEVATION_ACCESS_KEY_ID": access_key,
+        "RCLONE_CONFIG_ELEVATION_SECRET_ACCESS_KEY": secret_key,
         "RCLONE_CONFIG_ELEVATION_ENV_AUTH": "false",
         "RCLONE_CONFIG_ELEVATION_NO_CHECK_BUCKET": "true",
     })

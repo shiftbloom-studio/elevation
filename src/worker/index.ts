@@ -1,4 +1,5 @@
-import { TerrainDataset } from '../core/terrain.ts';
+import { Glo30Dataset } from '../core/glo30.ts';
+import { TerrainCatalog, TerrainDataset } from '../core/terrain.ts';
 import { handleApi } from './api.ts';
 import { R2TerrainStorage } from './storage.ts';
 
@@ -6,10 +7,11 @@ interface Env {
   ASSETS: Fetcher;
   TERRAIN: R2Bucket;
   DATASET_RELEASE: string;
+  GLOBAL_DATASET_RELEASE?: string;
   API_RATE: RateLimit;
 }
 
-let dataset: TerrainDataset | undefined;
+let terrain: { release: string; globalRelease?: string; catalog: TerrainCatalog } | undefined;
 
 function requesterKey(request: Request): string {
   const ip = request.headers.get('CF-Connecting-IP') ?? '';
@@ -58,9 +60,13 @@ export default {
 
     const key = requesterKey(request);
     return handleApi(request, {
-      dataset: () => {
-        if (dataset?.release !== env.DATASET_RELEASE) dataset = new TerrainDataset(env.DATASET_RELEASE);
-        return dataset;
+      catalog: () => {
+        const { DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease } = env;
+        if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease) {
+          const sources = [new TerrainDataset(release), ...(globalRelease ? [new Glo30Dataset(globalRelease)] : [])];
+          terrain = { release, globalRelease, catalog: new TerrainCatalog(sources) };
+        }
+        return terrain.catalog;
       },
       storage: new R2TerrainStorage(env.TERRAIN, origin, context),
       allow: async (count) => (await env.API_RATE.limit({ key, delta: 2 + count })).success,
