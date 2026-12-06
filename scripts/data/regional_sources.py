@@ -25,6 +25,7 @@ def load_regional_sources():
             or type(entry["size"]) is not int or entry["size"] <= 0
             or type(entry["tiffCount"]) is not int or entry["tiffCount"] <= 0
             or not re.fullmatch(r"[a-f0-9]{32}", entry["md5"])
+            or ("sha256" in entry and not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]))
             or not all(
                 re.fullmatch(r'"[a-f0-9]{32}(?:-\d+)?"', entry[field])
                 for field in ("etag", "mirrorEtag") if field in entry

@@ -31,6 +31,9 @@ REVIEWED_DATUMS = {
     ("us1ba", 26905): ("GRS80", "1,1,-1,0,0,0,0"),
 }
 YEAR_IN_USGS_NAME = re.compile(r"(?<![0-9])(?:19[5-9][0-9]|20[0-2][0-9])(?![0-9])")
+# Sint Eustatius uses a projection far outside its UTM zone. The 1.615 m
+# projected step in existing packed receipts represents 0.5 m at the ground.
+RESOLUTION_CORRECTIONS = {"nlcaribischb": {1.615: 0.5}}
 
 
 def reviewed_projection(source, code, projection):
@@ -123,22 +126,26 @@ def window_envelope(transform, width, height, to_wgs84, padding=PAD_DEGREES):
 
 def native_resolution(raster, horizontal, to_wgs84, nominal):
     transform = raster.transform
-    if horizontal.is_geographic:
-        col, row = raster.width / 2, raster.height / 2
-        native = [transform * point for point in ((col, row), (col + 1, row), (col, row + 1))]
-        lon, lat = to_wgs84.transform(*zip(*native))
-        metre_size = max(GEODESIC.inv(lon[0], lat[0], lon[i], lat[i])[2] for i in (1, 2))
-        tolerance = 0.20
-    else:
+    if horizontal.is_projected:
         axes = horizontal.axis_info
-        metre_size = max(
+        projected = max(
             math.hypot(transform.a * axes[0].unit_conversion_factor, transform.d * axes[1].unit_conversion_factor),
             math.hypot(transform.b * axes[0].unit_conversion_factor, transform.e * axes[1].unit_conversion_factor),
         )
-        tolerance = 0.05
+        if math.isclose(projected, nominal, rel_tol=0.05):
+            return nominal
+    col, row = raster.width / 2, raster.height / 2
+    native = [transform * point for point in ((col, row), (col + 1, row), (col, row + 1))]
+    lon, lat = to_wgs84.transform(*zip(*native))
+    metre_size = max(GEODESIC.inv(lon[0], lat[0], lon[i], lat[i])[2] for i in (1, 2))
     if not math.isfinite(metre_size) or metre_size <= 0:
         raise ReleaseError(f"Invalid source cell size in {raster.name}.")
-    return nominal if math.isclose(metre_size, nominal, rel_tol=tolerance) else round(metre_size, 3)
+    if horizontal.is_geographic:
+        return nominal if math.isclose(metre_size, nominal, rel_tol=0.20) else round(metre_size, 3)
+    if math.isclose(metre_size, nominal, rel_tol=0.05):
+        return nominal
+    # Keep local projected spacing where its scale agrees with ground distance.
+    return round(projected if math.isclose(projected, metre_size, rel_tol=0.05) else metre_size, 3)
 
 
 def raster_layout(raster, entry):
