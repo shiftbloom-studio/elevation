@@ -21,6 +21,12 @@ the native grid.
 https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361
 https://creativecommons.org/licenses/by/4.0/
 
+Regional terrain: individual data providers and attribution terms are listed
+in the active sources in the Elevation API metadata. Elevation repackages the
+samples for lookup in their native raster grids.
+https://elevation.shiftbloom.studio/api
+https://mapterhorn.com/attribution/
+
 Germany terrain from the following state surveying authorities, via Mapterhorn.
 Elevation repackages the original float samples and preserves their source grids.
 https://mapterhorn.com/attribution/

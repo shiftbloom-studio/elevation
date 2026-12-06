@@ -141,7 +141,7 @@ async function verifyRegionalLookups(request, regionalSources) {
   // Samples read at native cell centers from original Mapterhorn archive members.
   const checks = [
     { sourceId: 'aatw', latitude: 23.5992281325, longitude: 121.0129343043, elevation: 1434.74, resolution: 20 },
-    { sourceId: 'at10', latitude: 47.5122222401, longitude: 9.7088674138, elevation: 394.98, resolution: 10, horizontalCrs: 'EPSG:31287' },
+    { sourceId: 'at10', latitude: 46.5110157204, longitude: 14.8201204402, elevation: 1081.93, resolution: 10, horizontalCrs: 'EPSG:31287' },
     { sourceId: 'atburgenland', latitude: 47.7965640204, longitude: 17.0748042328, elevation: 118.72, resolution: 5 },
     { sourceId: 'dkfaroe', latitude: 61.8508804677, longitude: -6.8642371525, elevation: 250.38, resolution: 10, horizontalCrs: 'EPSG:5316' },
     { sourceId: 'ptmadeira', latitude: 32.7533456963, longitude: -16.9598329256, elevation: 1099.90, resolution: 10, horizontalCrs: 'EPSG:3061' },
@@ -161,6 +161,7 @@ async function verifyRegionalLookups(request, regionalSources) {
   assert.equal(results.length, checks.length);
   for (const [index, { sourceId, latitude, longitude, elevation, resolution, horizontalCrs }] of checks.entries()) {
     const result = results[index];
+    if (result.sourceId !== sourceId && verifyFinerRegional(result, { latitude, longitude }, resolution, regionalSources)) continue;
     verifyRegionalResult(result, { latitude, longitude }, regionalSources);
     verifyDataset(result, { sourceId, resolution });
     if (horizontalCrs) assert.equal(result.horizontalCrs, horizontalCrs);

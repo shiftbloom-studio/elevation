@@ -45,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ endsWith(inputs.dataset, '-regional') && 'elevation-regional-import' || endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
+  group: ${{ inputs.dataset == 'archive-regional' && 'elevation-regional-archive' || inputs.dataset == 'import-regional' && 'elevation-regional-import' || endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
   cancel-in-progress: false
 
 jobs:
@@ -129,7 +129,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan-regional.outputs.imports) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -178,7 +178,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
