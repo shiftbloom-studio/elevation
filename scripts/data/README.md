@@ -41,3 +41,15 @@ The publisher stores the original archive at `sources/at1/5fb10eee3b3141d1432617
 - `<release>/tiles/<tileX>/<tileY>.f32.gz` contains exactly `256 × 256` little-endian Float32 elevations in metres after decompression. Cells are row-major from north to south and west to east. Store the object as gzip bytes without a `Content-Encoding` metadata field.
 - Native BEV sample centres align with integer easting and northing. For projected coordinates `easting` and `northing`, compute `x = floor(easting + 0.5)` and `y = ceil(northing - 0.5)`. The tile indices are `floor(x / 256)` and `floor(y / 256)`. The local column is `x - tileX * 256` and the local row is `255 - (y - tileY * 256)`.
 - Canonical Float32 `NaN` marks missing cells. The first valid sample in filename order owns duplicate boundary cells. Fully empty blocks are absent from both R2 and the coverage bitset.
+
+## Global 30 m data import
+
+`glo30-mapterhorn-v1` uses 24,675 degrees from Mapterhorn's `glo30.tar` and 1,800 Copernicus GLO-30 DGED 2023_1 degrees from OpenTopography for 85°S through the South Pole. The complete inventory contains 26,475 degrees. Heights use EGM2008 (EPSG:3855). The original 306,375,178,240-byte Mapterhorn TAR has MD5 `133453b85b63c4a04538d77956c314d3`. [Mapterhorn archive and mirror](https://source.coop/mapterhorn/mapterhorn/sources/glo30.tar) · [OpenTopography collection](https://doi.org/10.5069/G9028PQB)
+
+Select `import-global` in **Deploy Elevation**. A cloud runner streams the archive into `sources/glo30/133453b85b63c4a04538d77956c314d3.tar` in private R2, verifies the full archive checksum, and publishes a TIFF range index. The shard jobs read the normalized GeoTIFFs from that R2 archive and the supplemental GeoTIFFs from OpenTopography. They preserve the source grid and Float32 samples, including elevations of zero, and encode NoData as Float32 `NaN`. They verify uploaded object checksums and reuse completed degrees on retry. The workflow writes the manifest only after it finds every expected object in R2. Select `global` in **Deploy Elevation** to activate the verified release alongside Austria's national raster.
+
+### Global object format
+
+- `<release>/manifest.json` identifies the release, source snapshots, vertical datum and coverage. The base64 bitset has 360 columns and 180 rows, with index `(south + 90) * 360 + west + 180` and least-significant bit first.
+- `<release>/degrees/<south>/<west>.g30` stores one degree in the source grid. Its little-endian header contains the `G30A` magic, `uint16` width and height, four `float64` values for the west and north pixel edges and positive cell spacing, a `uint32` total header length, and a reserved zero `uint32`.
+- The header ends with one absolute `uint32` offset per row-major block and one final offset equal to the object size. Equal consecutive offsets mark an empty block. Each stored block is gzip-compressed, row-major, little-endian Float32 with 256 × 256 cells and `NaN` padding beyond the source grid. The Worker reads the index and needed block by byte range.

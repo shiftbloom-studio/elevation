@@ -84,7 +84,7 @@ async function verifyLookups(request) {
     return;
   }
   verifyDataset(results[0], { ...globalDataset, ...berlin, unit: 'm' });
-  checkElevation(results[0], 50, 45);
+  checkElevation(results[0], 38.72, 0.02);
   assert.equal(results[2].error?.code, 'NO_DATA');
   verifyDataset(results[3], { ...globalDataset, ...antarctica, unit: 'm' });
   checkElevation(results[3], 2895.53, 0.02);

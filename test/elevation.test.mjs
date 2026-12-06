@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellFor, TerrainDataset, TILE_BYTES } from '../src/core/terrain.ts';
+import { gzipSync } from 'node:zlib';
+import { cellFor, TerrainCatalog, TerrainDataset, TILE_BYTES } from '../src/core/terrain.ts';
 import { handleApi } from '../src/worker/api.ts';
+import worker from '../src/worker/index.ts';
 
 const vienna = { latitude: 48.2082, longitude: 16.3738 };
 const berlin = { latitude: 52.52, longitude: 13.405 };
@@ -14,14 +16,13 @@ const manifest = {
 };
 
 function fixture() {
-  const tile = new DataView(new ArrayBuffer(TILE_BYTES));
-  for (let offset = 0; offset < TILE_BYTES; offset += 4) tile.setFloat32(offset, NaN, true);
+  const tile = emptyTile();
   tile.setFloat32(94_884, 171.234, true);
   const reads = [];
   const charges = [];
-  const dataset = new TerrainDataset(release);
+  const catalog = new TerrainCatalog([new TerrainDataset(release)]);
   const services = {
-    dataset: () => dataset,
+    catalog: () => catalog,
     storage: {
       async readManifest(key) { assert.equal(key, release); return manifest; },
       async readTile(key) { reads.push(key); assert.equal(key, tileKey); return tile; },
@@ -29,6 +30,12 @@ function fixture() {
     allow: async (count) => { charges.push(count); return true; },
   };
   return { services, reads, charges };
+}
+
+function emptyTile() {
+  const tile = new DataView(new ArrayBuffer(TILE_BYTES));
+  for (let offset = 0; offset < TILE_BYTES; offset += 4) tile.setFloat32(offset, NaN, true);
+  return tile;
 }
 
 const single = `/api/elevation?lat=${vienna.latitude}&lon=${vienna.longitude}`;
@@ -97,4 +104,152 @@ test('rejects invalid coordinates, malformed batches, and oversized payloads bef
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('Retry-After'), '10');
   assert.deepEqual(reads, []);
+});
+
+function packDegree(west, south, samples, { intervals = 300, inclusive = true } = {}) {
+  const dimension = intervals + Number(inclusive);
+  const blockColumns = Math.ceil(dimension / 256);
+  const blockCount = blockColumns * blockColumns;
+  const header = Buffer.alloc(48 + (blockCount + 1) * 4);
+  const step = 1 / intervals;
+  const blocks = new Map();
+  for (const [x, y, elevation] of samples) {
+    const index = Math.floor(y / 256) * blockColumns + Math.floor(x / 256);
+    const block = blocks.get(index) ?? emptyTile();
+    block.setFloat32(((y % 256) * 256 + x % 256) * 4, elevation, true);
+    blocks.set(index, block);
+  }
+
+  header.write('G30A');
+  header.writeUInt16LE(dimension, 4);
+  header.writeUInt16LE(dimension, 6);
+  header.writeDoubleLE(west - step / 2, 8);
+  header.writeDoubleLE(south + 1 + step / 2, 16);
+  header.writeDoubleLE(step, 24);
+  header.writeDoubleLE(step, 32);
+  header.writeUInt32LE(header.length, 40);
+  const chunks = [header];
+  let offset = header.length;
+  for (let index = 0; index < blockCount; index++) {
+    header.writeUInt32LE(offset, 48 + index * 4);
+    const block = blocks.get(index);
+    if (!block) continue;
+    const compressed = gzipSync(Buffer.from(block.buffer));
+    chunks.push(compressed);
+    offset += compressed.length;
+  }
+  header.writeUInt32LE(offset, header.length - 4);
+  return Buffer.concat(chunks);
+}
+
+function workerFixture(globalRelease, degrees) {
+  const tile = emptyTile();
+  tile.setFloat32(94_884, 171.234, true);
+  const coverage = Buffer.alloc(8100);
+  const objects = new Map([
+    [`${release}/manifest.json`, Buffer.from(JSON.stringify(manifest))],
+    [tileKey, gzipSync(Buffer.from(tile.buffer))],
+  ]);
+  for (const [west, south, packed] of degrees) {
+    const index = (south + 90) * 360 + west + 180;
+    coverage[index >> 3] |= 1 << (index & 7);
+    objects.set(`${globalRelease}/degrees/${south}/${west}.g30`, packed);
+  }
+  objects.set(`${globalRelease}/manifest.json`, Buffer.from(JSON.stringify({
+    schema: 1, dataset: 'glo30', release: globalRelease, scope: 'global',
+    verticalDatum: 'EPSG:3855', coverage: coverage.toString('base64'),
+  })));
+  const reads = [];
+  const env = {
+    DATASET_RELEASE: release,
+    GLOBAL_DATASET_RELEASE: globalRelease,
+    API_RATE: { async limit() { return { success: true }; } },
+    TERRAIN: {
+      async get(key, options) {
+        const range = options?.range;
+        reads.push({ key, range });
+        const data = objects.get(key);
+        if (!data) return null;
+        const bytes = range ? data.subarray(range.offset, range.offset + range.length) : data;
+        return { body: new Blob([bytes]).stream(), size: data.length };
+      },
+    },
+  };
+  return { request: (request) => worker.fetch(request, env, {}), reads };
+}
+
+test('serves the finest valid cell and looks up only unresolved points in the global fallback', async () => {
+  const globalRelease = 'glo30-priority-fixture';
+  const berlinPoint = { ...berlin, latitude: 52.5214 };
+  const viennaHole = { ...vienna, longitude: 16.374 };
+  const ocean = { latitude: -30.5, longitude: -120.5 };
+  const { request, reads } = workerFixture(globalRelease, [
+    [16, 48, packDegree(16, 48, [[112, 238, 168.25]])],
+    [13, 52, packDegree(13, 52, [[122, 144, 0]])],
+  ]);
+
+  const fine = await request(get(single));
+  assert.equal(fine.status, 200);
+  const fineResult = await fine.json();
+  assert.deepEqual(fineResult, {
+    ...vienna, elevation: 171.23, unit: 'm', resolution: 1,
+    dataset: 'at1', release, verticalDatum: 'EPSG:9274',
+  });
+  assert.deepEqual(reads.map(({ key }) => key), [`${release}/manifest.json`, tileKey]);
+
+  const response = await request(batch([berlinPoint, vienna, viennaHole, ocean, berlinPoint]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  const globalResult = { unit: 'm', resolution: 30, dataset: 'glo30', release: globalRelease, verticalDatum: 'EPSG:3855' };
+  assert.deepEqual(results[0], { ...berlinPoint, ...globalResult, elevation: 0 });
+  assert.deepEqual(results[1], fineResult);
+  assert.deepEqual(results[2], { ...viennaHole, ...globalResult, elevation: 168.25 });
+  assert.equal(results[3].error.code, 'NO_DATA');
+  assert.deepEqual(results[4], results[0]);
+  const berlinReads = reads.filter(({ key }) => key === `${globalRelease}/degrees/52/13.g30`);
+  assert.equal(berlinReads.length, 2);
+  assert.deepEqual(berlinReads[0].range, { offset: 0, length: 4096 });
+  assert.equal(berlinReads[1].range.offset, 68);
+  assert.ok(berlinReads[1].range.length < TILE_BYTES);
+
+  const metadata = await (await request(get('/api'))).json();
+  assert.deepEqual(metadata.datasets.map(({ id, resolution, scope }) => ({ id, resolution, scope })), [
+    { id: 'at1', resolution: 1, scope: 'sample' }, { id: 'glo30', resolution: 30, scope: 'global' },
+  ]);
+  assert.deepEqual(metadata.dataset, metadata.datasets[0]);
+});
+
+test('samples a shared antimeridian cell, skips empty blocks and detects packed object corruption', async () => {
+  const packed = packDegree(15, 10, [[299, 299, 12.5]]);
+  packed.writeUInt32LE(packed.length + 1, 64);
+  const globalRelease = 'glo30-edge-fixture';
+  const { request, reads } = workerFixture(globalRelease, [
+    [179, -90, packDegree(179, -90, [[300, 300, -51.75]])],
+    [-180, -90, packDegree(-180, -90, [[300, 300, 7]])],
+    [15, 10, packed],
+  ]);
+  for (const longitude of [-180, 180]) {
+    const response = await request(get(`/api/elevation?lat=-90&lon=${longitude}`));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).elevation, -51.75);
+  }
+  assert.deepEqual(reads.filter(({ key }) => key === `${globalRelease}/degrees/-90/-180.g30`), [
+    { key: `${globalRelease}/degrees/-90/-180.g30`, range: { offset: 0, length: 4096 } },
+  ]);
+  assert.equal((await request(get('/api/elevation?lat=10.003&lon=15.997'))).status, 503);
+});
+
+test('samples the nearest latitude post across half-open degree tiles', async () => {
+  const options = { intervals: 3600, inclusive: false };
+  const { request } = workerFixture('glo30-latitude-edge-fixture', [
+    [15, 9, packDegree(15, 9, [[1800, 0, 90]], options)],
+    [15, 10, packDegree(15, 10, [[1800, 3599, 120]], options)],
+  ]);
+  const response = await request(batch([
+    { latitude: 10, longitude: 15.5 },
+    { latitude: 10.0001, longitude: 15.5 },
+    { latitude: 10.0002, longitude: 15.5 },
+  ]));
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).results.map(({ elevation }) => elevation), [90, 90, 120]);
 });

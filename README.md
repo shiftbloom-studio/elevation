@@ -1,6 +1,6 @@
 # Elevation by shiftbloom studio.
 
-An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for the bare-earth elevation in metres. The initial dataset is Austria’s 1 m BEV terrain model from Mapterhorn.
+An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for an elevation in metres. The API prefers the finest available raster at each point. It uses Austria’s 1 m BEV terrain model where available and falls back to the nominal 30 m Copernicus GLO-30 surface model.
 
 **Production target** · [elevation.shiftbloom.studio/api](https://elevation.shiftbloom.studio/api)
 
@@ -16,7 +16,7 @@ curl "https://elevation.shiftbloom.studio/api/elevation" \
   -d '{"locations":[{"latitude":48.2082,"longitude":16.3738},{"latitude":47.2692,"longitude":11.4041}]}'
 ```
 
-A batch accepts up to 32 locations and returns results in input order. A gap in coverage returns `NO_DATA` for that location. An unavailable release returns `503`.
+A batch accepts up to 32 locations and returns results in input order. Each result identifies its raster and vertical datum. A gap in coverage, such as a point in the open ocean, returns `NO_DATA` for that location. An unavailable release returns `503`.
 
 ## Run the Vienna sample
 
@@ -42,7 +42,7 @@ npm audit --audit-level=moderate
 
 Use a Workers Paid account with an active `shiftbloom.studio` zone. The Worker `elevation`, the private R2 bucket `elevation-at` and the custom domain `elevation.shiftbloom.studio` are provisioned in the account. Configure an `rclone` S3 remote named `elevation` with an R2 API token scoped to that bucket. The read-only lookup path uses an R2 binding, with no public bucket URL or S3 credentials in the Worker.
 
-Run the **Deploy Elevation** GitHub Actions workflow on `main` to deploy with the repository's scoped credentials. Select `sample` to start the service with the Vienna sample while the Austria-wide import is being prepared. Select `national` once the importer has published the complete release to R2. The workflow verifies a live point lookup and batch at the custom domain.
+Run the **Deploy Elevation** GitHub Actions workflow on `main` to deploy with the repository's scoped credentials. Use `import-global` to transfer the Mapterhorn archive, add the missing 30 m south-polar tiles, and publish the verified R2 manifest. Then use `global` to activate it alongside the Austria-wide release. `national` preserves an active global release. `sample` is for the initial Vienna-only bootstrap or an active sample deployment. The workflow exercises the Worker against the private R2 data before deployment and verifies the active Cloudflare version afterward. [Import and release details](scripts/data/README.md#global-30-m-data-import)
 
 Wrangler authenticates with an account API token scoped to the `elevation` Worker, since `wrangler login` does not support Worker-scoped permissions. Keep both values out of the repository. The custom domain is managed in the Cloudflare dashboard, so `wrangler.jsonc` has no `routes` and a deploy leaves the domain unchanged.
 
@@ -59,12 +59,16 @@ The archive alone is 109.5 GiB. Keep space for the derived blocks as well. The p
 
 ## Data and architecture
 
-The source is Mapterhorn's `at1` GeoTIFF archive, which contains its normalized copy of the BEV release of 15 September 2024. The API looks up the nearest cell on the native EPSG:3035 grid, preserves the source heights in EPSG:9274 and reports them in metres rounded to two decimal places. The WGS 84 input is treated as ETRS89 for this lookup. BEV gives ±0.50 m as the typical height accuracy and notes that errors can be higher in alpine terrain. [Mapterhorn source catalog](https://github.com/mapterhorn/mapterhorn/blob/8029a90d54e27bceee23ed6c703f7159c7fe6124/source-catalog/at1/file_list.txt) · [BEV product specification](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
+The Austria source is Mapterhorn's `at1` GeoTIFF archive, which contains its normalized copy of the BEV release of 15 September 2024. The API looks up the nearest cell on the native EPSG:3035 grid, preserves the source heights in EPSG:9274 and reports them in metres rounded to two decimal places. The WGS 84 input is treated as ETRS89 for this lookup. BEV gives ±0.50 m as the typical height accuracy and notes that errors can be higher in alpine terrain. [Mapterhorn source catalog](https://github.com/mapterhorn/mapterhorn/blob/8029a90d54e27bceee23ed6c703f7159c7fe6124/source-catalog/at1/file_list.txt) · [BEV product specification](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
+
+The global release combines Mapterhorn's original GLO-30 archive with OpenTopography's Copernicus GLO-30 DGED 2023_1 cells south of 85°S. The Worker samples the native WGS 84 grid at 1 arcsecond north to south, with longitude spacing that varies by latitude. The elevations are measured relative to EGM2008 (EPSG:3855) and can include buildings and vegetation. [Mapterhorn attribution](https://mapterhorn.com/attribution/) · [OpenTopography collection](https://doi.org/10.5069/G9028PQB)
 
 The lookup core depends on a small storage interface. The Worker reads immutable, versioned Float32 blocks from private R2, uses a bounded isolate cache and a per-location Cloudflare cache, and groups batch points that share a block. It caps concurrent block reads in each request. The browser uses MapLibre GL with OpenFreeMap and makes API calls directly to the Worker. Cloudflare's static assets runtime delivers the application files. The core and file format can be reused by a future self-hosted server or npm package.
 
 ## Credits
 
 Terrain © Bundesamt für Eich- und Vermessungswesen (BEV), via Mapterhorn, CC BY 4.0. Elevation repackages the raster into lookup blocks. [Mapterhorn source attribution](https://mapterhorn.com/attribution/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+Global source and licence credits are listed in the [data notices](public/third-party-notices.txt).
 
 Basemap from OpenFreeMap, using OpenMapTiles and data © OpenStreetMap contributors. [OpenFreeMap](https://openfreemap.org/) · [OpenStreetMap copyright](https://www.openstreetmap.org/copyright)

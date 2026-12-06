@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#F6F1EE" />
-    <meta name="description" content="Look up ground elevation across Austria with an open 1 metre terrain grid from Mapterhorn and BEV. A shiftbloom studio project." />
+    <meta name="description" content="Look up elevation by latitude and longitude using open elevation data. A shiftbloom studio project." />
     <link rel="icon" href="/bloom.svg" type="image/svg+xml" />
     <title>elevation. · shiftbloom studio</title>
   </head>
@@ -26,15 +26,15 @@
     <main class="wrap">
       <section class="intro" aria-labelledby="page-title">
         <p class="eyebrow intro-tag">An open tool by shiftbloom studio</p>
-        <h1 id="page-title">Ground elevation<span class="seed">.</span></h1>
-        <p>Look up the height of the ground at a point in Austria.</p>
+        <h1 id="page-title">Elevation lookup<span class="seed">.</span></h1>
+        <p>Find the elevation at a point using the finest available raster.</p>
       </section>
 
       <section class="viewer" aria-label="Elevation explorer">
         <div class="map-panel" aria-describedby="map-help">
           <div id="terrain-map" class="terrain-map"></div>
           <div id="map-status" class="map-status" aria-live="polite">Loading map…</div>
-          <div class="map-stamp" aria-hidden="true"><span class="seed-dot"></span><span id="map-area">Austria</span></div>
+          <div class="map-stamp" aria-hidden="true"><span class="seed-dot"></span><span id="map-area">Elevation</span></div>
         </div>
 
         <div class="inspector">
@@ -66,7 +66,7 @@
       <section class="dataset-note" aria-label="Dataset information">
         <span class="seed-dot" aria-hidden="true"></span>
         <p id="coverage-status">Checking dataset coverage…</p>
-        <a href="https://mapterhorn.com/attribution/">Source and attribution <span aria-hidden="true">↗</span></a>
+        <a href="/third-party-notices.txt">Source and attribution <span aria-hidden="true">↗</span></a>
       </section>
 
       <section id="api-guide" class="api-guide" aria-labelledby="api-title">

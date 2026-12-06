@@ -2,15 +2,15 @@
 
 The public API is configured for `https://elevation.shiftbloom.studio/api`. The examples use the local Worker on port 8787. The API accepts WGS 84 latitude and longitude in decimal degrees. It is public, serves JSON and supports cross-origin requests.
 
-## Active dataset
+## Active datasets
 
 ```sh
 curl http://127.0.0.1:8787/api
 ```
 
-`dataset` identifies the active release, source, producer, vertical datum and coverage scope. `scope` is `sample` for a subset or `national` for the Austria-wide release. A location can have no data even within the national release. `limits.maxLocations` is the maximum number of points in one batch.
+`datasets` lists the active rasters in order of increasing cell size. Each entry identifies its release, source, producer, vertical datum and scope. The existing `dataset` field holds the first entry. The scopes are `sample`, `national` and `global`. `limits.maxLocations` is the maximum number of points in one batch.
 
-The source is BEV’s Austria terrain model (`at1`), distributed through Mapterhorn under CC BY 4.0. The API samples the nearest cell of the original 1 m ground-surface raster. `verticalDatum` identifies the height reference used by the source. BEV specifies a typical vertical accuracy of ±0.50 m, with larger deviations possible in high mountains. [BEV product specification](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html) · [Mapterhorn source and licence attribution](https://mapterhorn.com/attribution/)
+The API uses a valid 1 m BEV terrain cell (`at1`) where available. When it encounters a gap, it tries the nominal 30 m Copernicus surface model (`glo30`). A point with no valid cell in any active raster returns `NO_DATA`. Heights retain their source references. Austria uses EVRF2000 Austria (EPSG:9274) and GLO-30 uses EGM2008 (EPSG:3855). GLO-30 values can include trees and buildings. [BEV product specification](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html) · [Mapterhorn source and licence attribution](https://mapterhorn.com/attribution/) · [OpenTopography collection](https://doi.org/10.5069/G9028PQB)
 
 ## Single location
 
@@ -24,10 +24,10 @@ Use exactly one `lat` and one `lon` parameter. `lng` and `long` are accepted in 
 | --- | --- | --- |
 | `latitude` | number | Requested latitude |
 | `longitude` | number | Requested longitude |
-| `elevation` | number | Terrain elevation in the source height reference |
+| `elevation` | number | Sampled elevation in the source height reference |
 | `unit` | string | `m` |
-| `resolution` | number | Raster cell size in metres |
-| `dataset` | string | `at1` |
+| `resolution` | number | Nominal raster cell size in metres |
+| `dataset` | string | `at1` or `glo30` |
 | `release` | string | Version of the dataset used for the lookup |
 | `verticalDatum` | string | Source height reference |
 
@@ -107,7 +107,7 @@ The cold run includes filling the local cache from the R2 emulator. The performa
 
 At a continuous 100 API requests per second, the Worker receives 259.2 million requests over 30 days. The Workers Free daily allowance of 100,000 requests would last about 17 minutes at this rate. Workers Paid Standard lists $79.76 for the subscription and request volume in this scenario, plus CPU usage. This assumes the account’s monthly included usage is available. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/#daily-requests) · [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
 
-R2 Class B reads depend on the number of distinct raster blocks in each request and whether those blocks are already cached. The table estimates Standard read charges over 30 days, assuming 10 million monthly Class B reads are included and rounding up to the nearest billable million. It covers raster reads. Manifest reads, imports and storage are charged separately. [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+R2 Class B reads depend on the number of distinct raster blocks in each request and whether those blocks are already cached. A cold GLO-30 degree also needs a range read for its block index. The table estimates Standard read charges over 30 days, assuming 10 million monthly Class B reads are included and rounding up to the nearest billable million. Manifest reads, imports and storage are charged separately. [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
 
 | Average raster reads per API request | R2 reads per month | R2 Class B charges |
 | ---: | ---: | ---: |
