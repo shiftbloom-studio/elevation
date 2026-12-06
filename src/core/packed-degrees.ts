@@ -8,6 +8,7 @@ const coverageBytes = longitudeDegrees * 180 / 8;
 const fixedHeaderBytes = 48;
 const headerCacheSize = 256;
 const coordinateTolerance = 1e-7;
+const usgsEdgeTolerance = 1e-6;
 const pixelTolerance = 1e-8;
 const halfLatitudeCell = 1 / 7200;
 const maxHalfLongitudeCell = 1 / 720; // GLO-30 has at least 360 longitude intervals per degree.
@@ -80,8 +81,8 @@ function parseHeader(header: DataView, size: number, degree: Degree, options: Pa
   const yStep = header.getFloat64(32, true);
   const verticalDatumCode = header.getUint32(44, true);
   const area = options.grid === 'area';
-  const horizontalTolerance = (area ? 0 : xStep / 2) + coordinateTolerance;
-  const verticalTolerance = (area ? 0 : yStep / 2) + coordinateTolerance;
+  const horizontalTolerance = area ? usgsEdgeTolerance : xStep / 2 + coordinateTolerance;
+  const verticalTolerance = area ? usgsEdgeTolerance : yStep / 2 + coordinateTolerance;
   if (width < 1 || width > options.maxDimension || height < 1 || height > options.maxDimension ||
       (area ? width !== options.maxDimension || height !== options.maxDimension || verticalDatumCode > 99_999_999
         : verticalDatumCode !== 0) ||
