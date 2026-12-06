@@ -1,212 +1,44 @@
-name: Deploy Elevation
-run-name: Deploy Elevation (${{ inputs.dataset }})
-
+name: Iceland R2 diagnostic
 on:
   workflow_dispatch:
-    inputs:
-      dataset:
-        description: Terrain deployment or import operation
-        required: true
-        type: choice
-        default: national
-        options:
-          - national
-          - sample
-          - global
-          - us
-          - de
-          - is
-          - archive-global
-          - import-global
-          - archive-us
-          - import-us
-          - archive-de
-          - import-de
-          - archive-is
-          - import-is
-
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
-  cancel-in-progress: false
-
 jobs:
-  archive:
-    if: startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-')
-    name: Transfer the original Mapterhorn ${{ matrix.source }} archive into R2
+  diagnose:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 12
       matrix:
-        source: ${{ fromJSON(endsWith(inputs.dataset, '-de') && '["debw025","debayern","desh","dethueringen","dehessen","deniedersachsen","debw","denrw","derlp","demv","debrandenburg","desachsen","desachsenanhalt","desaarland","deberlin","dehamburg","debremen"]' || endsWith(inputs.dataset, '-is') && '["is"]' || endsWith(inputs.dataset, '-us') && '["usgs3dep13"]' || '["glo30"]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - run: python -m pip install 'boto3==1.44.18' 'botocore==1.44.18'
-      - name: Stream, verify, and index the archive
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-          ARCHIVE_SOURCE: ${{ matrix.source }}
-          ARCHIVE_WORKERS: ${{ ((!endsWith(inputs.dataset, '-de') && matrix.source != 'is') || matrix.source == 'debw025') && '16' || '8' }}
-        run: python -u scripts/data/transfer_glo30_archive.py --source "$ARCHIVE_SOURCE" --workers "$ARCHIVE_WORKERS" --part-mib 128
-
-  import-raster:
-    needs: archive
-    if: startsWith(inputs.dataset, 'import-')
-    name: Import ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      max-parallel: 24
-      matrix:
-        shard: ${{ fromJSON(inputs.dataset == 'import-de' && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95]' || inputs.dataset == 'import-is' && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - run: python -m pip install -r scripts/data/requirements.txt
-      - name: Transfer the shard into R2
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-          IMPORTER: ${{ inputs.dataset == 'import-is' && 'import_iceland.py' || inputs.dataset == 'import-de' && 'import_germany.py' || inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ strategy.job-total }}
-        run: python -u "scripts/data/$IMPORTER" import --shard "$SHARD" --shards "$SHARDS"
-
-  publish-raster:
-    needs: import-raster
-    name: Publish and verify the ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} release
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - run: python -m pip install -r scripts/data/requirements.txt
-      - name: Publish and verify the complete R2 release
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-          IMPORTER: ${{ inputs.dataset == 'import-is' && 'import_iceland.py' || inputs.dataset == 'import-de' && 'import_germany.py' || inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
-        run: |
-          python -u "scripts/data/$IMPORTER" publish
-          python -u "scripts/data/$IMPORTER" verify
-
-  deploy:
-    if: github.ref == 'refs/heads/main' && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+        transport: [rclone, botocore]
     env:
-      DATASET_SCOPE: ${{ inputs.dataset == 'sample' && 'sample' || 'national' }}
-      DATASET_RELEASE: ${{ inputs.dataset == 'sample' && 'at1-vienna-sample-v1' || 'at1-2025-v1' }}
-      GLOBAL_RELEASE: glo30-mapterhorn-v1
-      US_RELEASE: usgs3dep13-mapterhorn-v1
-      DE_RELEASE: de-mapterhorn-v1
-      IS_RELEASE: is-mapterhorn-v1
+      DATASET_SCOPE: national
+      DATASET_RELEASE: at1-2025-v1
+      GLOBAL_DATASET_RELEASE: glo30-mapterhorn-v1
+      US_DATASET_RELEASE: usgs3dep13-mapterhorn-v1
+      DE_DATASET_RELEASE: de-mapterhorn-v1
+      IS_DATASET_RELEASE: is-mapterhorn-v1
       ELEVATION_ORIGIN: https://elevation.shiftbloom.studio
+      ELEVATION_SMOKE_TRANSPORT: ${{ matrix.transport }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '26'
           package-manager-cache: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
-      - name: Check that the Vienna sample is safe to activate
-        if: inputs.dataset == 'sample'
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
-        run: |
-          node --input-type=module <<'JS'
-          const { CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DATASET_RELEASE } = process.env;
-          if (!/^[\da-f]{32}$/.test(CLOUDFLARE_ACCOUNT_ID) || !CLOUDFLARE_API_TOKEN) {
-            throw new Error('Missing scoped Worker credentials.');
-          }
-          const worker = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/elevation`;
-          const controlPlane = (path) => fetch(`${worker}${path}`, {
-            headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`, Accept: 'application/json' },
-            redirect: 'error', signal: AbortSignal.timeout(10_000),
-          });
-          const response = await controlPlane('/settings');
-          if (!response.ok) throw new Error(`Could not read Worker settings (HTTP ${response.status}).`);
-          const { success, result } = await response.json();
-          if (success !== true || !Array.isArray(result?.bindings)) throw new Error('Worker settings did not contain a binding list.');
-          const binding = result.bindings.find((entry) => entry.name === 'DATASET_RELEASE');
-          const activeSample = binding?.type === 'plain_text' && binding.text === DATASET_RELEASE;
-          if (!activeSample) {
-            const deployed = await controlPlane('/content/v2');
-            if (!deployed.ok) throw new Error(`Could not read the deployed Worker (HTTP ${deployed.status}).`);
-            const script = await deployed.text();
-            const bootstrap = script.includes('Elevation is not deployed yet.') && !script.includes('DATA_UNAVAILABLE');
-            if (!bootstrap) throw new Error('Sample activation requires the bootstrap Worker or an active sample.');
-          }
-          JS
-      - name: Select the terrain releases
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
-          OPERATION: ${{ inputs.dataset }}
-        run: node scripts/verify-deploy.mjs select "$OPERATION"
-      - name: Install rclone
-        run: |
+      - run: |
           archive=rclone-v1.76.0-linux-amd64.zip
-          curl --fail --silent --show-error --location --retry 4 \
-            --output "$RUNNER_TEMP/$archive" "https://github.com/rclone/rclone/releases/download/v1.76.0/$archive"
+          curl --fail --silent --show-error --location --retry 4 --output "$RUNNER_TEMP/$archive" "https://github.com/rclone/rclone/releases/download/v1.76.0/$archive"
           echo "b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7  $RUNNER_TEMP/$archive" | sha256sum --check
           unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/rclone-v1.76.0-linux-amd64" >> "$GITHUB_PATH"
-      - name: Build the Vienna sample
-        if: inputs.dataset == 'sample'
-        run: |
-          python -m pip install -r scripts/data/requirements.txt
-          python scripts/data/import_at1.py sample
-      - name: Prepare the R2 release
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-        run: python scripts/data/r2_release.py "$DATASET_SCOPE"
-      - name: Verify the selected R2 overlay releases
-        if: env.GLOBAL_DATASET_RELEASE != '' || env.US_DATASET_RELEASE != '' || env.DE_DATASET_RELEASE != '' || env.IS_DATASET_RELEASE != ''
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-        run: |
-          python -m pip install -r scripts/data/requirements.txt
-          if [[ -n ${GLOBAL_DATASET_RELEASE:-} ]]; then
-            python -u scripts/data/import_glo30.py verify
-          fi
-          if [[ -n ${US_DATASET_RELEASE:-} ]]; then
-            python -u scripts/data/import_usgs3dep13.py verify
-          fi
-          if [[ -n ${DE_DATASET_RELEASE:-} ]]; then
-            python -u scripts/data/import_germany.py verify
-          fi
-          if [[ -n ${IS_DATASET_RELEASE:-} ]]; then
-            python -u scripts/data/import_iceland.py verify
-          fi
       - run: npm ci
-      - name: Verify the Worker API with live R2 data
+      - run: python -m pip install 'botocore==1.43.0'
+      - name: Trace the Worker with private R2 data
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
@@ -215,36 +47,8 @@ jobs:
           python - <<'PY'
           import os
           from r2_release import rclone_environment
-
           environment = rclone_environment()
-          for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE', 'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE', 'ELEVATION_ORIGIN'):
-              if name in os.environ:
-                  environment[name] = os.environ[name]
+          for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE', 'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE', 'ELEVATION_ORIGIN', 'ELEVATION_SMOKE_TRANSPORT'):
+              environment[name] = os.environ[name]
           os.execvpe('node', ['node', 'scripts/verify-deploy.mjs', 'raster'], environment)
           PY
-      - name: Deploy the Worker
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
-          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/elevation-deploy.ndjson
-        run: |
-          args=(--var "DATASET_RELEASE:$DATASET_RELEASE")
-          if [[ -n ${GLOBAL_DATASET_RELEASE:-} ]]; then
-            args+=(--var "GLOBAL_DATASET_RELEASE:$GLOBAL_DATASET_RELEASE")
-          fi
-          if [[ -n ${US_DATASET_RELEASE:-} ]]; then
-            args+=(--var "US_DATASET_RELEASE:$US_DATASET_RELEASE")
-          fi
-          if [[ -n ${DE_DATASET_RELEASE:-} ]]; then
-            args+=(--var "DE_DATASET_RELEASE:$DE_DATASET_RELEASE")
-          fi
-          if [[ -n ${IS_DATASET_RELEASE:-} ]]; then
-            args+=(--var "IS_DATASET_RELEASE:$IS_DATASET_RELEASE")
-          fi
-          npm run deploy -- "${args[@]}"
-      - name: Verify the deployed API
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKER_EDIT_API_TOKEN }}
-          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/elevation-deploy.ndjson
-        run: node scripts/verify-deploy.mjs deployed

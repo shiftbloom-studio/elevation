@@ -160,7 +160,7 @@ export async function handleApi(request: Request, services: ApiServices): Promis
     }) });
   } catch (error) {
     if (error instanceof ApiError) return json({ error: { code: error.code, message: error.message } }, error.status, error.headers);
-    console.error('Elevation API dependency failure', error instanceof Error ? error.name : 'UnknownError');
+    console.error('Elevation API dependency failure', error instanceof Error ? error.stack : 'UnknownError');
     return json({ error: { code: 'DATA_UNAVAILABLE', message: 'The elevation dataset is temporarily unavailable.' } }, 503, { 'Retry-After': '15' });
   }
 }

@@ -214,8 +214,17 @@ async function verifyLookups(request) {
 }
 
 async function rclone(...args) {
-  const { stdout } = await command('rclone', args, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_100_000 });
-  return stdout;
+  const transport = process.env.ELEVATION_SMOKE_TRANSPORT;
+  const start = Date.now();
+  try {
+    const cmd = transport === 'botocore' ? ['python', ['scripts/data/probe_r2.py', ...args]] : ['rclone', args];
+    const { stdout } = await command(...cmd, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_100_000 });
+    console.log(transport, Date.now() - start, args.join(' '), stdout.byteLength);
+    return stdout;
+  } catch (error) {
+    console.error('R2 probe failure', transport, Date.now() - start, args.join(' '), error.code, error.killed, error.signal);
+    throw new Error('R2 probe failure');
+  }
 }
 
 async function verifyPrivateRaster() {
