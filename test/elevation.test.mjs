@@ -111,8 +111,16 @@ function packDegree(west, south, samples, {
   step = 1 / intervals, westShift = 0, northShift = 0,
 } = {}) {
   const dimension = intervals + Number(!area && inclusive);
-  const blockColumns = Math.ceil(dimension / 256);
-  const blockCount = blockColumns * blockColumns;
+  const originOffset = area ? 0 : step / 2;
+  return packRaster({
+    width: dimension, height: dimension, west: west - originOffset + westShift,
+    north: south + 1 + originOffset + northShift, step, reference: verticalDatum,
+  }, samples);
+}
+
+function packRaster({ width, height, west, north, step, reference, magic = 'G30A' }, samples) {
+  const blockColumns = Math.ceil(width / 256);
+  const blockCount = blockColumns * Math.ceil(height / 256);
   const header = Buffer.alloc(48 + (blockCount + 1) * 4);
   const blocks = new Map();
   for (const [x, y, elevation] of samples) {
@@ -122,23 +130,26 @@ function packDegree(west, south, samples, {
     blocks.set(index, block);
   }
 
-  header.write('G30A');
-  header.writeUInt16LE(dimension, 4);
-  header.writeUInt16LE(dimension, 6);
-  const originOffset = area ? 0 : step / 2;
-  header.writeDoubleLE(west - originOffset + westShift, 8);
-  header.writeDoubleLE(south + 1 + originOffset + northShift, 16);
+  header.write(magic);
+  header.writeUInt16LE(width, 4);
+  header.writeUInt16LE(height, 6);
+  header.writeDoubleLE(west, 8);
+  header.writeDoubleLE(north, 16);
   header.writeDoubleLE(step, 24);
   header.writeDoubleLE(step, 32);
   header.writeUInt32LE(header.length, 40);
-  header.writeUInt32LE(verticalDatum, 44);
+  header.writeUInt32LE(reference, 44);
   const chunks = [header];
   let offset = header.length;
   for (let index = 0; index < blockCount; index++) {
     header.writeUInt32LE(offset, 48 + index * 4);
     const block = blocks.get(index);
     if (!block) continue;
-    const compressed = gzipSync(Buffer.from(block.buffer));
+    const bytes = Buffer.from(block.buffer);
+    const payload = magic === 'G30D'
+      ? Buffer.from(Uint8Array.from(bytes, (_, i) => bytes[(i % 65_536) * 4 + Math.floor(i / 65_536)]))
+      : bytes;
+    const compressed = gzipSync(payload);
     chunks.push(compressed);
     offset += compressed.length;
   }
@@ -146,7 +157,7 @@ function packDegree(west, south, samples, {
   return Buffer.concat(chunks);
 }
 
-function workerFixture(globalRelease, degrees, us) {
+function workerFixture(globalRelease, degrees, us, germany) {
   const tile = emptyTile();
   tile.setFloat32(94_884, 171.234, true);
   const objects = new Map([
@@ -166,11 +177,26 @@ function workerFixture(globalRelease, degrees, us) {
   }
   addRaster(globalRelease, degrees, { dataset: 'glo30', scope: 'global', verticalDatum: 'EPSG:3855' });
   if (us) addRaster(us.release, us.degrees, { dataset: 'usgs3dep13', scope: 'national', verticalDatum: 'source-defined' });
+  if (germany) {
+    const coverage = Buffer.alloc(Math.ceil(110 * 90 / 8));
+    for (const [y, x, rasters] of germany.bins) {
+      const index = y * 110 + x;
+      coverage[index >> 3] |= 1 << (index & 7);
+      objects.set(`${germany.release}/index/${y}/${x}.json`, Buffer.from(JSON.stringify({ rasters })));
+    }
+    for (const [layer, member, payload] of germany.rasters) {
+      objects.set(`${germany.release}/rasters/${layer}/${member}.g30`, payload);
+    }
+    objects.set(`${germany.release}/manifest.json`, Buffer.from(JSON.stringify({
+      schema: 1, dataset: 'de-dgm', release: germany.release, coverage: coverage.toString('base64'), layers: germany.layers,
+    })));
+  }
   const reads = [];
   const env = {
     DATASET_RELEASE: release,
     GLOBAL_DATASET_RELEASE: globalRelease,
     US_DATASET_RELEASE: us?.release,
+    DE_DATASET_RELEASE: germany?.release,
     API_RATE: { async limit() { return { success: true }; } },
     TERRAIN: {
       async get(key, options) {
@@ -366,4 +392,84 @@ test('preserves the rounded native affine transform of USGS degree n49w115', asy
     latitude: 48.5, longitude: -114.5, elevation: 934.25, unit: 'm',
     resolution: 10, dataset: 'usgs3dep13', release: usRelease, verticalDatum: 'EPSG:5703',
   });
+});
+
+function germanLayer(id, resolution, verticalDatum = 'EPSG:7837') {
+  return { id, resolution, verticalDatum, producer: `${id} producer`, attribution: 'https://mapterhorn.com/attribution/' };
+}
+
+test('samples native German UTM tiles by resolution, geographic footprint and declared source priority', async () => {
+  const deRelease = 'de-mapterhorn-fixture';
+  const globalRelease = 'glo30-with-germany-fixture';
+  const stuttgart = { latitude: 48.7758, longitude: 9.1829 };
+  const fineHole = { ...stuttgart, longitude: 9.18292 };
+  const germanHole = { ...stuttgart, longitude: 9.183 };
+  // The actual UTM coordinates come from GDAL/PROJ with GRS 80.
+  const stuttgartBounds = [9.18, 48.77, 9.19, 48.78];
+  const berlinBounds = [13.4, 52.51, 13.41, 52.53];
+  const grid = { width: 16, height: 8, magic: 'G30D' };
+  const berlinGrid = { ...grid, west: 391_776.5, north: 5_820_075.5, step: 1, reference: 25833 };
+  const { request, reads } = workerFixture(globalRelease, [
+    [9, 48, packDegree(9, 48, [[55, 67, 240]])],
+  ], undefined, {
+    release: deRelease,
+    layers: [germanLayer('deberlin', 1), germanLayer('debrandenburg', 1), germanLayer('debw', 1), germanLayer('debw025', 0.25)],
+    bins: [
+      [17, 41, [['debw025', 0, ...stuttgartBounds, 16, 8], ['debw', 0, ...stuttgartBounds, 16, 8]]],
+      [55, 84, [
+        ['debrandenburg', 0, ...berlinBounds, 16, 8],
+        ['deberlin', 0, ...berlinBounds, 16, 8],
+        ['deberlin', 1, ...berlinBounds, 16, 8],
+      ]],
+    ],
+    rasters: [
+      ['deberlin', 0, packRaster({ ...berlinGrid, west: 390_000 }, [[2, 3, 99]])],
+      ['deberlin', 1, packRaster(berlinGrid, [[2, 3, 37.13]])],
+      ['debrandenburg', 0, packRaster(berlinGrid, [[2, 3, 88]])],
+      ['debw', 0, packRaster({ ...grid, west: 513_435.5, north: 5_402_550.5, step: 1, reference: 25832 }, [[3, 1, 230]])],
+      ['debw025', 0, packRaster({ ...grid, west: 513_437, north: 5_402_550, step: 0.25, reference: 25832 }, [[2, 3, 245.67]])],
+    ],
+  });
+
+  const response = await request(batch([stuttgart, fineHole, berlin, germanHole, vienna, stuttgart]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.deepEqual(results.map(({ dataset, elevation }) => [dataset, elevation]), [
+    ['de-dgm025', 245.67], ['de-dgm1', 230], ['de-dgm1', 37.13], ['glo30', 240], ['at1', 171.23], ['de-dgm025', 245.67],
+  ]);
+  assert.deepEqual(results[0], {
+    ...stuttgart, elevation: 245.67, unit: 'm', resolution: 0.25, dataset: 'de-dgm025', release: deRelease,
+    verticalDatum: 'EPSG:7837', sourceId: 'debw025', horizontalCrs: 'EPSG:25832',
+  });
+  assert.equal(results[2].sourceId, 'deberlin');
+  assert.equal(results[2].horizontalCrs, 'EPSG:25833');
+  assert.deepEqual(results[0], results[5]);
+  assert.equal(reads.filter(({ key }) => key === `${deRelease}/index/17/41.json`).length, 1);
+  assert.equal(reads.filter(({ key }) => key === `${deRelease}/rasters/debw025/0.g30`).length, 2);
+  assert.equal(reads.filter(({ key }) => key === `${deRelease}/rasters/deberlin/0.g30`).length, 1);
+  assert.ok(!reads.some(({ key }) => key.includes('/rasters/debrandenburg/')));
+
+  const metadata = await (await request(get('/api'))).json();
+  assert.deepEqual(metadata.datasets.map(({ id }) => id), ['de-dgm025', 'at1', 'de-dgm1', 'glo30']);
+  assert.deepEqual(metadata.dataset, metadata.datasets[1]);
+  assert.deepEqual(metadata.datasets[2].sources.map(({ id }) => id), ['deberlin', 'debrandenburg', 'debw']);
+});
+
+test('omits unsupported Germany resolutions and rejects a corrupt declared projected raster', async () => {
+  const deRelease = 'de-one-metre-fixture';
+  const { request } = workerFixture('glo30-with-de-one-metre-fixture', [[13, 52, packDegree(13, 52, [])]], undefined, {
+    release: deRelease,
+    layers: [germanLayer('deberlin', 1)],
+    bins: [[55, 84, [['deberlin', 0, 13.4, 52.51, 13.41, 52.53, 8, 8]]]],
+    rasters: [['deberlin', 0, packRaster({
+      width: 8, height: 8, west: 391_776, north: 5_820_075, step: 1, reference: 3857, magic: 'G30D',
+    }, [[3, 2, 99]])]],
+  });
+  const metadata = await (await request(get('/api'))).json();
+  assert.deepEqual(metadata.datasets.map(({ id }) => id), ['at1', 'de-dgm1', 'glo30']);
+  const bad = await request(get('/api/elevation?lat=52.52&lon=13.405'));
+  assert.equal(bad.status, 503);
+  const fallback = await request(get(single));
+  assert.equal(fallback.status, 200);
+  assert.equal((await fallback.json()).dataset, 'at1');
 });

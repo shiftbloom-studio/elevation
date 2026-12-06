@@ -46,7 +46,7 @@ def max_degree_bytes(width, height):
     return FIXED_HEADER.size + 4 * (blocks + 1) + blocks * MAX_BLOCK_BYTES
 
 
-def pack_blocks(raster, window, output_path, vertical_epsg=0):
+def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg=None):
     width, height = int(window.width), int(window.height)
     columns, rows = math.ceil(width / TILE_SIZE), math.ceil(height / TILE_SIZE)
     header_size = FIXED_HEADER.size + 4 * (rows * columns + 1)
@@ -67,14 +67,18 @@ def pack_blocks(raster, window, output_path, vertical_epsg=0):
                     continue
                 block.fill(np.nan)
                 block[:cells.shape[0], :cells.shape[1]] = cells
-                payload = zlib.compress(block.tobytes(), level=1, wbits=31)
+                # Byte planes keep the Float32 bits and compress their repeated high bytes together.
+                data = block.view("u1").reshape(-1, 4).T if horizontal_epsg is not None else block
+                payload = zlib.compress(data.tobytes(), level=1, wbits=31)
                 if len(payload) > MAX_BLOCK_BYTES:
                     raise ReleaseError(f"Unexpected compressed block size in {raster.name}.")
                 output.write(payload)
         offsets.append(output.tell())
         output.seek(0)
         output.write(FIXED_HEADER.pack(
-            b"G30A", width, height, transform.c, transform.f, transform.a, -transform.e, header_size, vertical_epsg,
+            b"G30A" if horizontal_epsg is None else b"G30D", width, height,
+            transform.c, transform.f, transform.a, -transform.e, header_size,
+            vertical_epsg if horizontal_epsg is None else horizontal_epsg,
         ))
         output.write(struct.pack(f"<{len(offsets)}I", *offsets))
 

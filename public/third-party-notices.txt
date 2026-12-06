@@ -15,6 +15,78 @@ Mapterhorn with additional Alaska tiles from USGS The National Map.
 https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3
 https://mapterhorn.com/attribution/
 
+Germany terrain from the following state surveying authorities, via Mapterhorn.
+Elevation repackages the original float samples and preserves their source grids.
+https://mapterhorn.com/attribution/
+
+debayern — Bayerische Vermessungsverwaltung
+CC BY 4.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/debayern/LICENSE.pdf
+
+deberlin — Senatsverwaltung für Stadtentwicklung, Bauen und Wohnen Berlin
+Datenlizenz Deutschland - Zero - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/deberlin/LICENSE.pdf
+
+debrandenburg — GeoBasis-DE / LGB
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/debrandenburg/LICENSE.pdf
+
+debremen — Landesamt GeoInformation Bremen
+CC-BY-4.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/debremen/LICENSE.pdf
+
+debw — LGL, www.lgl-bw.de, dl-de/by-2-0
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/debw/LICENSE.pdf
+
+debw025 — LGL, www.lgl-bw.de, dl-de/by-2-0
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/debw025/LICENSE.pdf
+
+dehamburg — Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/dehamburg/LICENSE.pdf
+
+dehessen — Hessisches Ministerium für Umwelt, Klimaschutz, Landwirtschaft und Verbraucherschutz
+Datenlizenz Deutschland - Zero - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/dehessen/LICENSE.pdf
+
+demv — © GeoBasis-DE/M-V 2025
+CC BY 4.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/demv/LICENSE.pdf
+
+deniedersachsen — Landesamtes für Geoinformation und Landesvermessung Niedersachsen (LGLN)
+CC BY 4.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/deniedersachsen/LICENSE.pdf
+
+denrw — Ministerium des Innern des Landes Nordrhein-Westfalen
+Datenlizenz Deutschland - Zero - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/denrw/LICENSE.pdf
+
+derlp — ©GeoBasis-DE / LVermGeoRP 2025
+DL-DE->BY-2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/derlp/LICENSE.pdf
+
+desaarland — GeoBasis DE/LVGL-SL 2025
+Datenlizenz Deutschland – Namensnennung – Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/desaarland/LICENSE.pdf
+
+desachsen — GeoSN, dl-de/by-2-0
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/desachsen/LICENSE.pdf
+
+desachsenanhalt — Landesamt für Vermessung und Geoinformation Sachsen-Anhalt (LVermGeo)
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/desachsenanhalt/LICENSE.pdf
+
+desh — © GeoBasis-DE/LVermGeo SH/CC BY 4.0
+CC BY 4.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/desh/LICENSE.pdf
+
+dethueringen — © GDI-Th
+Datenlizenz Deutschland - Namensnennung - Version 2.0
+https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/dethueringen/LICENSE.pdf
+
 Global elevation, including the Antarctic supplement from OpenTopography:
 produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus
 Defence and Space GmbH 2014-2018 provided under COPERNICUS by the

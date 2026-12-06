@@ -100,10 +100,10 @@ async function batchLocations(request: Request): Promise<Location[]> {
   });
 }
 
-function result(location: Location, { elevation, dataset, verticalDatum }: TerrainSample) {
+function result(location: Location, { elevation, dataset, verticalDatum, provenance }: TerrainSample) {
   return {
     ...location, elevation, unit: 'm', resolution: dataset.resolution,
-    dataset: dataset.id, release: dataset.release, verticalDatum,
+    dataset: dataset.id, release: dataset.release, verticalDatum, ...provenance,
   };
 }
 
@@ -134,7 +134,8 @@ export async function handleApi(request: Request, services: ApiServices): Promis
       if (!await services.allow(1)) throw rateLimited();
       if (url.search) throw invalidRequest('This route does not accept query parameters.');
       const datasets = await services.catalog().metadata(services.storage);
-      return json({ dataset: datasets[0], datasets, limits: { maxLocations: MAX_LOCATIONS } });
+      const dataset = datasets.find(({ id }) => id === 'at1') ?? datasets[0];
+      return json({ dataset, datasets, limits: { maxLocations: MAX_LOCATIONS } });
     }
 
     const single = request.method === 'GET';

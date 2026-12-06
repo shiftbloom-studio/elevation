@@ -10,9 +10,11 @@ curl http://127.0.0.1:8787/api
 
 `datasets` lists the active rasters in order of increasing cell size. Each entry identifies its release, source, producer, vertical datum and scope. The existing `dataset` field holds the first entry. The scopes are `sample`, `national` and `global`. `limits.maxLocations` is the maximum number of points in one batch.
 
-The API selects the first valid cell in resolution order. It tries the 1 m BEV terrain model (`at1`), the 10 m USGS 3DEP terrain model (`usgs3dep13`), then the nominal 30 m Copernicus surface model (`glo30`). A point with no valid cell in any active raster returns `NO_DATA`. The GLO-30 surface model can include trees and buildings. [BEV product specification](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html) · [USGS 3DEP catalogue](https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3) · [Copernicus product description](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM)
+The API selects the first valid cell in resolution order. The available rasters are Germany's 25 cm (`de-dgm025`) and 1 m (`de-dgm1`) state models, Austria's 1 m BEV model (`at1`), the 10 m USGS 3DEP model (`usgs3dep13`), and the nominal 30 m Copernicus surface model (`glo30`). A point with no valid cell in any active raster returns `NO_DATA`. The GLO-30 surface model can include trees and buildings. [Mapterhorn source catalogue](https://mapterhorn.com/attribution/) · [USGS 3DEP catalogue](https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3) · [Copernicus product description](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM)
 
 Each height retains its source reference. The API reports EVRF2000 Austria (EPSG:9274), NAVD88 (EPSG:5703) for the contiguous USA, or EGM2008 (EPSG:3855) for GLO-30. The USGS dataset metadata uses `source-defined` because the height reference varies across its coverage. Outside the contiguous USA, results also use `source-defined` when the source GeoTIFF gives no vertical reference. [USGS coordinate and height references](https://www.usgs.gov/faqs/what-projection-horizontal-datum-vertical-datum-and-resolution-a-usgs-digital-elevation-model)
+
+German results report the state reference. Most sources use DHHN2016 (EPSG:7837). The Schleswig-Holstein archive uses DHHN92 (EPSG:5783). The German entries in `datasets` include a `sources` list with attribution and the source-specific datum. [German DGM1 documentation](https://sg.geodatenzentrum.de/web_public/gdz/dokumentation/deu/dgm1.pdf#page=4)
 
 ## Single location
 
@@ -29,9 +31,11 @@ Use exactly one `lat` and one `lon` parameter. `lng` and `long` are accepted in 
 | `elevation` | number | Sampled elevation in the source height reference |
 | `unit` | string | `m` |
 | `resolution` | number | Nominal raster cell size in metres |
-| `dataset` | string | `at1`, `usgs3dep13` or `glo30` |
+| `dataset` | string | `at1`, `de-dgm1`, `de-dgm025`, `usgs3dep13` or `glo30` |
 | `release` | string | Version of the dataset used for the lookup |
 | `verticalDatum` | string | Source height reference |
+| `sourceId` | string | Mapterhorn state source ID for German results |
+| `horizontalCrs` | string | Native raster CRS for German results |
 
 ## Multiple locations
 
