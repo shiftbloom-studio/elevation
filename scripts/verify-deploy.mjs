@@ -110,6 +110,7 @@ async function verifyLookups(request) {
     { name: 'Berlin DGM1 archive sample', location: { latitude: 52.4541981388, longitude: 13.2487422553 }, sourceId: 'deberlin', horizontalCrs: 'EPSG:25833', elevation: 45.67 },
     { name: 'Hamburg DGM1 archive sample', location: { latitude: 53.6304061027, longitude: 10.1341799345 }, sourceId: 'dehamburg', horizontalCrs: 'EPSG:25832', elevation: 34.65 },
     { name: 'Baden-Württemberg DGM025 archive sample', location: { latitude: 48.6129677864, longitude: 9.3730980622 }, sourceId: 'debw025', horizontalCrs: 'EPSG:25832', elevation: 298.56, resolution: 0.25 },
+    { name: 'Baden-Württemberg DGM1 beyond DGM025 coverage', location: { latitude: 48.046594936, longitude: 9.207974716 }, sourceId: 'debw', horizontalCrs: 'EPSG:25832', elevation: 632.88, tolerance: 0.2 },
     { name: 'Schleswig-Holstein DGM1 archive sample', location: { latitude: 54.815395055, longitude: 8.260838103 }, sourceId: 'desh', horizontalCrs: 'EPSG:25832', elevation: -0.25, verticalDatum: 'EPSG:5783' },
   ] : [];
   const usFallbackChecks = US_DATASET_RELEASE && GLOBAL_DATASET_RELEASE ? [
