@@ -21,12 +21,13 @@ on:
           - import-us
           - archive-de
           - import-de
+          - pack-de1
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
+  group: ${{ inputs.dataset == 'pack-de1' && 'elevation-de-pack-dgm1' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
   cancel-in-progress: false
 
 jobs:
@@ -58,15 +59,15 @@ jobs:
 
   import-raster:
     needs: archive
-    if: startsWith(inputs.dataset, 'import-')
-    name: Import ${{ inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
+    if: always() && (inputs.dataset == 'pack-de1' || (startsWith(inputs.dataset, 'import-') && needs.archive.result == 'success'))
+    name: Import ${{ (inputs.dataset == 'import-de' || inputs.dataset == 'pack-de1') && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
       max-parallel: 24
       matrix:
-        shard: ${{ fromJSON(inputs.dataset == 'import-de' && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]') }}
+        shard: ${{ fromJSON((inputs.dataset == 'import-de' || inputs.dataset == 'pack-de1') && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,14 +80,27 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-          IMPORTER: ${{ inputs.dataset == 'import-de' && 'import_germany.py' || inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
+          IMPORTER: ${{ (inputs.dataset == 'import-de' || inputs.dataset == 'pack-de1') && 'import_germany.py' || inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
-        run: python -u "scripts/data/$IMPORTER" import --shard "$SHARD" --shards "$SHARDS"
+          PACK_DE1: ${{ inputs.dataset == 'pack-de1' }}
+        run: |
+          if [[ "$PACK_DE1" == 'true' ]]; then
+            PYTHONPATH=scripts/data python -u - "$SHARD" "$SHARDS" <<'PY'
+          import sys
+          from botocore.session import Session
+          from import_germany import germany_sources, import_shard, r2_client
+          entries = {name: entry for name, entry in germany_sources().items() if entry["resolution"] == 1}
+          import_shard(r2_client(Session()), entries, int(sys.argv[1]), int(sys.argv[2]))
+          PY
+          else
+            python -u "scripts/data/$IMPORTER" import --shard "$SHARD" --shards "$SHARDS"
+          fi
 
   publish-raster:
     needs: import-raster
-    name: Publish and verify the ${{ inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} release
+    if: inputs.dataset != 'pack-de1'
+    name: Publish and verify the ${{ (inputs.dataset == 'import-de' || inputs.dataset == 'pack-de1') && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -101,13 +115,13 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
-          IMPORTER: ${{ inputs.dataset == 'import-de' && 'import_germany.py' || inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
+          IMPORTER: ${{ (inputs.dataset == 'import-de' || inputs.dataset == 'pack-de1') && 'import_germany.py' || inputs.dataset == 'import-us' && 'import_usgs3dep13.py' || 'import_glo30.py' }}
         run: |
           python -u "scripts/data/$IMPORTER" publish
           python -u "scripts/data/$IMPORTER" verify
 
   deploy:
-    if: github.ref == 'refs/heads/main' && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
+    if: github.ref == 'refs/heads/main' && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-') && inputs.dataset != 'pack-de1'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
