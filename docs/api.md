@@ -51,6 +51,12 @@ Send 1–32 locations and at most 8,192 bytes of uncompressed UTF-8 JSON. `latit
 
 The response contains a `results` array with one result per input position, including repeated positions, in input order. Each covered position has the same fields as a single-location response. When a position has no terrain data, its result contains the input `latitude`, `longitude` and an `error` with `code: "NO_DATA"`. Other covered positions still return their elevations. Invalid requests and unavailable dataset storage return an error for the whole request.
 
+## Client caching
+
+Successful single-location GET responses can be reused in a private cache for 60 seconds. Metadata from `GET /api` can be stored and revalidated before reuse. Both responses provide an `ETag` and an `X-Elevation-Generation` header. The generation changes when the serving Worker version or an active raster release changes.
+
+Send a stored `ETag` as `If-None-Match` to revalidate. The API returns `304 Not Modified` with no body when the response is current. The generation and cache headers are also present on the 304. Batch POST responses and errors, including `NO_DATA`, use `Cache-Control: no-store`.
+
 ## Errors
 
 The API returns errors as `{"error":{"code":"…","message":"…"}}`. Branch on `code` when handling errors programmatically.

@@ -93,6 +93,20 @@ function checkElevation(result, expected, tolerance) {
     `Unexpected elevation at ${result.latitude}, ${result.longitude}. Got ${result.elevation}, expected ${expected} ± ${tolerance} m.`);
 }
 
+async function verifyClientCache(request, path, original, policy) {
+  const etag = original.headers.get('ETag');
+  const generation = original.headers.get('X-Elevation-Generation');
+  assert.equal(original.headers.get('Cache-Control'), policy);
+  assert.match(etag ?? '', /^W\/"[a-f0-9]{64}"$/);
+  assert.match(generation ?? '', /^[a-f0-9]{64}$/);
+  const cached = await request(path, { headers: { 'If-None-Match': etag } });
+  assert.equal(cached.status, 304, `Conditional GET failed for ${path}.`);
+  assert.equal(await cached.text(), '');
+  assert.equal(cached.headers.get('ETag'), etag);
+  assert.equal(cached.headers.get('Cache-Control'), policy);
+  assert.equal(cached.headers.get('X-Elevation-Generation'), generation);
+}
+
 function verifyGermanLookup(result, {
   name, location, sourceId, horizontalCrs, elevation, tolerance = 0.02, resolution = 1, verticalDatum = 'EPSG:7837',
 }) {
@@ -137,10 +151,12 @@ async function verifyLookups(request) {
     { name: 'Denali', location: { latitude: 63.0695, longitude: -151.0074 }, elevation: 6146.76, verticalDatum: 'source-defined' },
     { name: 'Fort Yukon', location: { latitude: 66.565, longitude: -145.273 }, elevation: 134.67, verticalDatum: 'source-defined' },
   ] : [];
-  const pointResponse = await request(`/api/elevation?lat=${vienna.latitude}&lon=${vienna.longitude}`);
+  const pointPath = `/api/elevation?lat=${vienna.latitude}&lon=${vienna.longitude}`;
+  const pointResponse = await request(pointPath);
   assert.equal(pointResponse.status, 200, 'Vienna lookup failed.');
   const point = await pointResponse.json();
   verifyDataset(point, { ...austrianDataset, ...vienna, unit: 'm', elevation: 171.7 });
+  await verifyClientCache(request, pointPath, pointResponse, 'private, max-age=60, must-revalidate');
 
   const batchLocations = GLOBAL_DATASET_RELEASE ? [berlin, vienna, ocean, antarctica, munich] : [berlin, vienna];
   const firstUs = batchLocations.length;
@@ -156,6 +172,7 @@ async function verifyLookups(request) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locations: batchLocations }),
   });
   assert.equal(batchResponse.status, 200, 'Batch lookup failed.');
+  assert.equal(batchResponse.headers.get('Cache-Control'), 'no-store');
   const { results } = await batchResponse.json();
   assert.equal(results.length, batchLocations.length);
   assert.deepEqual(results[1], point);
@@ -253,7 +270,9 @@ async function verifyPrivateRaster() {
   const metadata = await request('/api');
   assert.equal(metadata.status, 200, 'Metadata lookup against R2 failed.');
   verifyMetadata(await metadata.json());
+  await verifyClientCache(request, '/api', metadata, 'private, no-cache');
   await verifyLookups(request);
+  console.log('Verified private client cache headers and 304 responses for metadata and elevation.');
   console.log('Verified the Worker API against the private R2 release data.');
 }
 
@@ -288,6 +307,7 @@ async function verifyDeployment() {
           metadata.datasets?.find(({ id }) => id === 'de-dgm1')?.release === DE_DATASET_RELEASE &&
           metadata.datasets?.find(({ id }) => id === 'is-dem')?.release === IS_DATASET_RELEASE) {
         verifyMetadata(metadata);
+        await verifyClientCache(request, '/api', response, 'private, no-cache');
         await verifyLookups(request);
         console.log(`Verified the public API on ${ELEVATION_ORIGIN}.`);
         return;

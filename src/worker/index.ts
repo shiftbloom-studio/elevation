@@ -12,6 +12,7 @@ interface Env {
   US_DATASET_RELEASE?: string;
   DE_DATASET_RELEASE?: string;
   IS_DATASET_RELEASE?: string;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
   API_RATE: RateLimit;
 }
 
@@ -65,12 +66,12 @@ export default {
     if (pathname === '/' || pathname === '/index.html') return servePage(request, env.ASSETS);
 
     const key = requesterKey(request);
+    const {
+      DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease, DE_DATASET_RELEASE: deRelease,
+      IS_DATASET_RELEASE: isRelease,
+    } = env;
     return handleApi(request, {
       catalog: () => {
-        const {
-          DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease, DE_DATASET_RELEASE: deRelease,
-          IS_DATASET_RELEASE: isRelease,
-        } = env;
         if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease ||
             terrain.usRelease !== usRelease || terrain.deRelease !== deRelease || terrain.isRelease !== isRelease) {
           const sources = [
@@ -84,6 +85,7 @@ export default {
         }
         return terrain.catalog;
       },
+      cacheGeneration: JSON.stringify([env.CF_VERSION_METADATA?.id, release, deRelease, usRelease, isRelease, globalRelease]),
       storage: new R2TerrainStorage(env.TERRAIN, origin, context),
       allow: async (count) => (await env.API_RATE.limit({ key, delta: 2 + count })).success,
     });
