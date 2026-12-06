@@ -1,5 +1,5 @@
-import { GermanTerrain } from '../core/german-terrain.ts';
 import { PackedDegreeDataset } from '../core/packed-degrees.ts';
+import { ProjectedTerrain } from '../core/projected-terrain.ts';
 import { TerrainCatalog, TerrainDataset } from '../core/terrain.ts';
 import { handleApi } from './api.ts';
 import { R2TerrainStorage } from './storage.ts';
@@ -11,10 +11,13 @@ interface Env {
   GLOBAL_DATASET_RELEASE?: string;
   US_DATASET_RELEASE?: string;
   DE_DATASET_RELEASE?: string;
+  IS_DATASET_RELEASE?: string;
   API_RATE: RateLimit;
 }
 
-let terrain: { release: string; globalRelease?: string; usRelease?: string; deRelease?: string; catalog: TerrainCatalog } | undefined;
+let terrain: {
+  release: string; globalRelease?: string; usRelease?: string; deRelease?: string; isRelease?: string; catalog: TerrainCatalog;
+} | undefined;
 
 function requesterKey(request: Request): string {
   const ip = request.headers.get('CF-Connecting-IP') ?? '';
@@ -66,16 +69,18 @@ export default {
       catalog: () => {
         const {
           DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease, DE_DATASET_RELEASE: deRelease,
+          IS_DATASET_RELEASE: isRelease,
         } = env;
         if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease ||
-            terrain.usRelease !== usRelease || terrain.deRelease !== deRelease) {
+            terrain.usRelease !== usRelease || terrain.deRelease !== deRelease || terrain.isRelease !== isRelease) {
           const sources = [
             new TerrainDataset(release),
-            ...(deRelease ? new GermanTerrain(deRelease).sources() : []),
+            ...(deRelease ? new ProjectedTerrain('germany', deRelease).sources() : []),
             ...(usRelease ? [new PackedDegreeDataset('usgs3dep13', usRelease)] : []),
+            ...(isRelease ? new ProjectedTerrain('iceland', isRelease).sources() : []),
             ...(globalRelease ? [new PackedDegreeDataset('glo30', globalRelease)] : []),
           ];
-          terrain = { release, globalRelease, usRelease, deRelease, catalog: new TerrainCatalog(sources) };
+          terrain = { release, globalRelease, usRelease, deRelease, isRelease, catalog: new TerrainCatalog(sources) };
         }
         return terrain.catalog;
       },

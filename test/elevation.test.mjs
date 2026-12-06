@@ -157,7 +157,7 @@ function packRaster({ width, height, west, north, step, reference, magic = 'G30A
   return Buffer.concat(chunks);
 }
 
-function workerFixture(globalRelease, degrees, us, germany) {
+function workerFixture(globalRelease, degrees, us, germany, iceland) {
   const tile = emptyTile();
   tile.setFloat32(94_884, 171.234, true);
   const objects = new Map([
@@ -177,26 +177,29 @@ function workerFixture(globalRelease, degrees, us, germany) {
   }
   addRaster(globalRelease, degrees, { dataset: 'glo30', scope: 'global', verticalDatum: 'EPSG:3855' });
   if (us) addRaster(us.release, us.degrees, { dataset: 'usgs3dep13', scope: 'national', verticalDatum: 'source-defined' });
-  if (germany) {
-    const coverage = Buffer.alloc(Math.ceil(110 * 90 / 8));
-    for (const [y, x, rasters] of germany.bins) {
-      const index = y * 110 + x;
+  function addProjected({ release, bins, rasters, layers, inline }, dataset, width, height) {
+    const coverage = Buffer.alloc(Math.ceil(width * height / 8));
+    for (const [y, x, indexRasters] of bins) {
+      const index = y * width + x;
       coverage[index >> 3] |= 1 << (index & 7);
-      objects.set(`${germany.release}/index/${y}/${x}.json`, Buffer.from(JSON.stringify({ rasters })));
+      if (indexRasters) objects.set(`${release}/index/${y}/${x}.json`, Buffer.from(JSON.stringify({ rasters: indexRasters })));
     }
-    for (const [layer, member, payload] of germany.rasters) {
-      objects.set(`${germany.release}/rasters/${layer}/${member}.g30`, payload);
+    for (const [layer, member, payload] of rasters) {
+      objects.set(`${release}/rasters/${layer}/${member}.g30`, payload);
     }
-    objects.set(`${germany.release}/manifest.json`, Buffer.from(JSON.stringify({
-      schema: 1, dataset: 'de-dgm', release: germany.release, coverage: coverage.toString('base64'), layers: germany.layers,
+    objects.set(`${release}/manifest.json`, Buffer.from(JSON.stringify({
+      schema: 1, dataset, release, coverage: coverage.toString('base64'), layers, rasters: inline,
     })));
   }
+  if (germany) addProjected(germany, 'de-dgm', 110, 90);
+  if (iceland) addProjected(iceland, 'is-dem', 150, 60);
   const reads = [];
   const env = {
     DATASET_RELEASE: release,
     GLOBAL_DATASET_RELEASE: globalRelease,
     US_DATASET_RELEASE: us?.release,
     DE_DATASET_RELEASE: germany?.release,
+    IS_DATASET_RELEASE: iceland?.release,
     API_RATE: { async limit() { return { success: true }; } },
     TERRAIN: {
       async get(key, options) {
@@ -472,4 +475,49 @@ test('omits unsupported Germany resolutions and rejects a corrupt declared proje
   const fallback = await request(get(single));
   assert.equal(fallback.status, 200);
   assert.equal((await fallback.json()).dataset, 'at1');
+});
+
+test('reads the native Icelandic inline raster and falls back at its coastal NoData cell', async () => {
+  const isRelease = 'is-mapterhorn-fixture';
+  const globalRelease = 'glo30-with-iceland-fixture';
+  const reykjavik = { latitude: 64.1466, longitude: -21.9426 };
+  const askja = { latitude: 65.04918, longitude: -16.72426 };
+  const coast = { latitude: 64.2, longitude: -21.95 };
+  const grid = { width: 52_000, height: 37_000, west: 2_440_000, north: 480_000, step: 10, reference: 8088, magic: 'G30D' };
+  const attribution = 'https://mapterhorn.com/attribution/';
+  const layer = { id: 'is', resolution: 10, producer: 'Landmælingar Íslands', verticalDatum: 'EPSG:8089', attribution };
+  const { request, reads } = workerFixture(globalRelease, [[-22, 64, packDegree(-22, 64, [[15, 240, 0]])]], {
+    release: 'usgs-iceland-priority-fixture', degrees: [[-74, 40, packDegree(-74, 40, [])]],
+  }, undefined, {
+    release: isRelease,
+    layers: [layer],
+    bins: [[21, 50], [30, 102], [22, 50]],
+    inline: [['is', 0, -24.85, 63.20, -13.15, 66.62, grid.width, grid.height]],
+    // Both pixel indices were independently obtained with GDAL/PROJ against the original affine.
+    rasters: [['is', 0, packRaster(grid, [[11_681, 27_180, 3.45], [36_712, 17_258, 1100.08]])]],
+  });
+
+  const response = await request(batch([reykjavik, askja, coast, vienna, reykjavik]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.deepEqual(results.map(({ dataset, elevation }) => [dataset, elevation]), [
+    ['is-dem', 3.45], ['is-dem', 1100.08], ['glo30', 0], ['at1', 171.23], ['is-dem', 3.45],
+  ]);
+  assert.deepEqual(results[0], {
+    ...reykjavik, elevation: 3.45, unit: 'm', resolution: 10, dataset: 'is-dem', release: isRelease,
+    verticalDatum: 'EPSG:8089', sourceId: 'is', horizontalCrs: 'EPSG:8088',
+  });
+  assert.deepEqual(results[4], results[0]);
+  assert.ok(!reads.some(({ key }) => key.startsWith(`${isRelease}/index/`)));
+  const rasterReads = reads.filter(({ key }) => key.startsWith(`${isRelease}/rasters/`));
+  assert.equal(rasterReads.length, 3);
+  assert.deepEqual(rasterReads[0].range, { offset: 0, length: 118_372 });
+
+  const metadata = await (await request(get('/api'))).json();
+  assert.deepEqual(metadata.datasets.map(({ id }) => id), ['at1', 'usgs3dep13', 'is-dem', 'glo30']);
+  assert.deepEqual(metadata.dataset, metadata.datasets[0]);
+  const { id, producer, verticalDatum, scope } = metadata.datasets[2];
+  assert.deepEqual({ id, producer, verticalDatum, scope }, {
+    id: 'is-dem', producer: 'Landmælingar Íslands', verticalDatum: 'EPSG:8089', scope: 'national',
+  });
 });

@@ -15,6 +15,12 @@ Mapterhorn with additional Alaska tiles from USGS The National Map.
 https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3
 https://mapterhorn.com/attribution/
 
+Iceland terrain: ÍslandsDEM v1.0 © Natural Science Institute of Iceland,
+CC BY 4.0, via Mapterhorn. Elevation repackages the samples and preserves
+the native grid.
+https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361
+https://creativecommons.org/licenses/by/4.0/
+
 Germany terrain from the following state surveying authorities, via Mapterhorn.
 Elevation repackages the original float samples and preserves their source grids.
 https://mapterhorn.com/attribution/

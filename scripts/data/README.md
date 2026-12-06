@@ -73,3 +73,9 @@ The importer preserves the native UTM grid and Float32 source heights. It uses e
 - `<release>/manifest.json` records state sources and search coverage. The index has 110 longitude columns starting at 5°E and 90 latitude rows starting at 47°N, both at 0.1° intervals. Each LSB-first coverage bit corresponds to `row * 110 + column`.
 - `<release>/index/<row>/<column>.json` lists intersecting GeoTIFFs with their geographic envelopes and native dimensions. The Worker projects the location into each candidate's native CRS and checks the actual affine bounds.
 - `<release>/rasters/<state-source>/<tar-ordinal>.g30` stores the native tiles using the same fixed header and block offset table as GLO-30. The magic is `G30D` and the final fixed header value is the horizontal EPSG code. Each gzip block holds four byte planes of 65,536 bytes in little-endian Float32 byte order. This encoding preserves the Float32 bits and reduces storage.
+
+## Iceland ÍslandsDEM data import
+
+`is-mapterhorn-v1` uses Mapterhorn's 1,701,160,960-byte `is.tar` archive with MD5 `4d80c7f53fc39d9a4a40a192297604f3`. It contains the 52,000 × 37,000 pixel ÍslandsDEM v1.0 GeoTIFF at 10 m. Its native grid uses EPSG:8088 and elevations use EPSG:8089. [Mapterhorn archive](https://source.coop/mapterhorn/mapterhorn/sources/is.tar) · [ÍslandsDEM source catalogue](https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361)
+
+Run **Deploy Elevation** with `import-is` to verify the original archive in R2, then pack the original grid and valid cells into `is-mapterhorn-v1/rasters/is/0.g30` using the German block format. The manifest contains the single raster envelope and its 0.1° lookup bitmap. Its grid starts at 27°W and 62°N, with 150 longitude columns and 60 latitude rows. Select `is` to activate the verified release alongside GLO-30 and the other active overlays. `archive-is` transfers and verifies the original archive on its own.

@@ -39,6 +39,7 @@ let austrianDataset: Dataset | undefined;
 let germanyDataset: Dataset | undefined;
 let germanyQuarterMetre: Dataset | undefined;
 let usDataset: Dataset | undefined;
+let icelandDataset: Dataset | undefined;
 let globalDataset: Dataset | undefined;
 let userHasSelected = false;
 
@@ -64,7 +65,7 @@ function showResult(state: "loading" | "error" | "success", message: string, val
 function unavailableMessage(code: string | undefined) {
   switch (code) {
     case "NO_DATA":
-      return austrianDataset?.scope === "sample" && !globalDataset && !usDataset && !germanyDataset && !germanyQuarterMetre
+      return austrianDataset?.scope === "sample" && !globalDataset && !usDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset
         ? "No terrain data at this point in the Vienna sample. Try 48.2082, 16.3738."
         : "No terrain data is available for this point.";
     case "DATA_UNAVAILABLE":
@@ -97,8 +98,10 @@ async function lookup(point: Point, revealOnMap: boolean) {
         : payload.verticalDatum === "EPSG:5703" ? "NAVD88"
         : payload.verticalDatum === "EPSG:7837" ? "DHHN2016"
         : payload.verticalDatum === "EPSG:5783" ? "DHHN92"
+        : payload.verticalDatum === "EPSG:8089" ? "ISH2004"
         : payload.verticalDatum === "EPSG:3855" ? "EGM2008" : payload.verticalDatum;
       const source = payload.dataset === "usgs3dep13" ? "USGS terrain grid"
+        : payload.dataset === "is-dem" ? "Icelandic terrain grid"
         : payload.dataset === "de-dgm1" || payload.dataset === "de-dgm025" ? "German terrain grid"
         : payload.dataset === "glo30" ? "Copernicus surface grid" : "terrain grid";
       const resolution = typeof payload.resolution === "number" ? `${payload.resolution} m ${source}` : "Metres";
@@ -145,7 +148,7 @@ async function initializeMap() {
 
 function setInitialMapView() {
   if (userHasSelected) return;
-  if (globalDataset || usDataset || germanyDataset || germanyQuarterMetre) map?.showWorldwide();
+  if (globalDataset || usDataset || germanyDataset || germanyQuarterMetre || icelandDataset) map?.showWorldwide();
   else if (austrianDataset?.scope === "sample") map?.showViennaSample();
 }
 
@@ -159,8 +162,9 @@ async function initializeDataset() {
     germanyDataset = datasets.find((dataset) => dataset.id === "de-dgm1");
     germanyQuarterMetre = datasets.find((dataset) => dataset.id === "de-dgm025");
     usDataset = datasets.find((dataset) => dataset.id === "usgs3dep13");
+    icelandDataset = datasets.find((dataset) => dataset.id === "is-dem");
     globalDataset = datasets.find((dataset) => dataset.id === "glo30");
-    if (!austrianDataset && !usDataset && !globalDataset && !germanyDataset && !germanyQuarterMetre) {
+    if (!austrianDataset && !usDataset && !globalDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset) {
       throw new Error("Dataset inactive");
     }
 
@@ -168,10 +172,14 @@ async function initializeDataset() {
     const descriptions = [];
     if (globalDataset) descriptions.push(`Worldwide · ${globalDataset.resolution} m Copernicus elevation grid`);
     if (usDataset) descriptions.push(`United States · ${usDataset.resolution} m USGS terrain grid`);
+    if (icelandDataset) descriptions.push(`Iceland · ${icelandDataset.resolution} m terrain grid · Mapterhorn`);
     if (germanyDataset) descriptions.push(`Germany · ${germanyDataset.resolution} m terrain grid · Mapterhorn`);
     if (germanyQuarterMetre) descriptions.push(`Baden-Württemberg · ${germanyQuarterMetre.resolution} m terrain grid · Mapterhorn`);
     if (austrianDataset) descriptions.push(`${regionalName} · ${austrianDataset.resolution} m terrain grid · BEV via Mapterhorn`);
-    const activeRegions = [usDataset && "United States", (germanyDataset || germanyQuarterMetre) && "Germany", austrianDataset && regionalName];
+    const activeRegions = [
+      usDataset && "United States", icelandDataset && "Iceland", (germanyDataset || germanyQuarterMetre) && "Germany",
+      austrianDataset && regionalName,
+    ];
     mapArea.textContent = globalDataset ? "Worldwide" : activeRegions.filter(Boolean).join(" and ");
     coverage.textContent = descriptions.join(" / ");
 
