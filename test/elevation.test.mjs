@@ -23,6 +23,7 @@ function fixture() {
   const catalog = new TerrainCatalog([new TerrainDataset(release)]);
   const services = {
     catalog: () => catalog,
+    cacheGeneration: release,
     storage: {
       async readManifest(key) { assert.equal(key, release); return manifest; },
       async readTile(key) { reads.push(key); assert.equal(key, tileKey); return tile; },
@@ -99,11 +100,53 @@ test('rejects invalid coordinates, malformed batches, and oversized payloads bef
   const preflight = await handleApi(get('/api/elevation', { method: 'OPTIONS' }), services);
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /If-None-Match/i);
   services.allow = async () => false;
   const limited = await handleApi(batch([vienna]), services);
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('Retry-After'), '10');
   assert.deepEqual(reads, []);
+});
+
+test('conditionally revalidates private GETs and leaves unsuccessful responses and batches uncached', async () => {
+  const { services, charges } = fixture();
+  const metadata = await handleApi(get('/api', { headers: { Origin: 'https://example.com' } }), services);
+  const first = await handleApi(get(single), services);
+  const tag = first.headers.get('ETag');
+  const generation = metadata.headers.get('X-Elevation-Generation');
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('Cache-Control'), 'private, max-age=60, must-revalidate');
+  assert.equal(first.headers.get('X-Elevation-Generation'), generation);
+  assert.match(tag, /^W\/"[a-f0-9]{64}"$/);
+  assert.match(generation, /^[a-f0-9]{64}$/);
+  assert.equal(metadata.headers.get('Cache-Control'), 'private, no-cache');
+  assert.match(metadata.headers.get('Access-Control-Expose-Headers'), /ETag, X-Elevation-Generation/i);
+
+  const noneMatch = (value) => ({ headers: { 'If-None-Match': value } });
+  const cachedPoint = await handleApi(get(single, noneMatch(`"tag,with,commas", ${tag.slice(2)}`)), services);
+  const cachedMetadata = await handleApi(get('/api', noneMatch(metadata.headers.get('ETag'))), services);
+  for (const [response, original] of [[cachedPoint, first], [cachedMetadata, metadata]]) {
+    assert.equal(response.status, 304);
+    assert.equal(response.body, null);
+    for (const header of ['Cache-Control', 'ETag', 'X-Elevation-Generation', 'Access-Control-Allow-Origin']) {
+      assert.equal(response.headers.get(header), original.headers.get(header));
+    }
+  }
+  assert.deepEqual(charges, [1, 1, 1, 1]);
+
+  const absent = get('/api/elevation?lat=52.52&lon=13.405', noneMatch('*'));
+  const invalid = get('/api/elevation?lat=91&lon=16', noneMatch('*'));
+  const limited = await handleApi(get(single, noneMatch(tag)), { ...services, allow: async () => false });
+  const unavailable = fixture().services;
+  unavailable.storage.readTile = async () => { throw new Error('test missing tile'); };
+  for (const [response, status] of [
+    [await handleApi(absent, services), 404], [await handleApi(invalid, services), 400], [limited, 429],
+    [await handleApi(get(single, noneMatch(tag)), unavailable), 503], [await handleApi(batch([vienna]), services), 200],
+  ]) {
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.equal(response.headers.get('ETag'), null);
+  }
 });
 
 function packDegree(west, south, samples, {
@@ -214,6 +257,17 @@ function workerFixture(globalRelease, degrees, us, germany, iceland) {
   };
   return { request: (request) => worker.fetch(request, env, {}), reads };
 }
+
+test('invalidates API validators when an active raster changes even if the point still uses the same source', async () => {
+  const before = workerFixture('previous-global-release', []);
+  const after = workerFixture('new-global-release', []);
+  const old = await before.request(get(single));
+  const updated = await after.request(get(single, { headers: { 'If-None-Match': old.headers.get('ETag') } }));
+  assert.equal(updated.status, 200);
+  assert.notEqual(updated.headers.get('ETag'), old.headers.get('ETag'));
+  assert.notEqual(updated.headers.get('X-Elevation-Generation'), old.headers.get('X-Elevation-Generation'));
+  assert.deepEqual(await updated.json(), await old.json());
+});
 
 test('serves the finest valid cell and looks up only unresolved points in the global fallback', async () => {
   const globalRelease = 'glo30-priority-fixture';

@@ -1,17 +1,13 @@
 import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource-variable/jetbrains-mono";
 import "./style.css";
+import { elevationGeneration, getSavedElevation, isElevation, saveElevation } from "./elevation-cache";
+import type { Elevation } from "./elevation-cache";
 import type { Point, createMap } from "./map";
 
-type Elevation = {
-  elevation: number;
-  unit: "m";
-  resolution: number;
-  dataset: string;
-  verticalDatum: string;
-};
-
 type Dataset = { id: string; scope: "sample" | "national" | "global"; resolution: number };
+type LookupPayload = Partial<Elevation> & { error?: { code?: string } };
+type DatasetMetadata = { generation: string | null; expiresAt: number };
 
 function element<T extends HTMLElement>(id: string) {
   const target = document.getElementById(id);
@@ -42,6 +38,8 @@ let usDataset: Dataset | undefined;
 let icelandDataset: Dataset | undefined;
 let globalDataset: Dataset | undefined;
 let userHasSelected = false;
+let datasetMetadata: DatasetMetadata | undefined;
+let metadataRequest: Promise<DatasetMetadata> | undefined;
 
 function mapMessage(message: string) {
   mapStatus.textContent = message;
@@ -87,13 +85,30 @@ async function lookup(point: Point, revealOnMap: boolean) {
   showResult("loading", "Looking up the selected point…");
 
   const timeout = window.setTimeout(() => controller.abort(), 8_000);
-  const query = new URLSearchParams({ lat: String(point.latitude), lon: String(point.longitude) });
+  const query = new URLSearchParams({ lat: String(point.latitude), lon: String(point.longitude) }).toString();
   try {
-    const response = await fetch(`/api/elevation?${query}`, { signal: controller.signal });
-    const payload: Partial<Elevation> & { error?: { code?: string } } = await response.json();
-    if (sequence !== requestSequence) return;
+    const saved = getSavedElevation(query);
+    let payload: LookupPayload | undefined;
+    let response: Response | undefined;
+    if (saved) {
+      const metadata = await loadDatasetMetadata().catch(() => undefined);
+      controller.signal.throwIfAborted();
+      if (metadata?.generation === saved.generation) payload = saved.value;
+    }
 
-    if (response.ok && typeof payload.elevation === "number" && Number.isFinite(payload.elevation) && payload.unit === "m") {
+    if (!payload) {
+      response = await fetch(`/api/elevation?${query}`, { cache: "no-cache", signal: controller.signal });
+      payload = await response.json() as LookupPayload;
+    }
+    if (sequence !== requestSequence) return;
+    controller.signal.throwIfAborted();
+
+    if ((!response || response.ok) && typeof payload.elevation === "number" && Number.isFinite(payload.elevation) && payload.unit === "m") {
+      const generation = response && elevationGeneration(response.headers);
+      if (generation && isElevation(payload)) {
+        if (datasetMetadata && datasetMetadata.generation !== generation) datasetMetadata = undefined;
+        saveElevation(query, generation, payload);
+      }
       const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "EVRF2000 Austria"
         : payload.verticalDatum === "EPSG:5703" ? "NAVD88"
         : payload.verticalDatum === "EPSG:7837" ? "DHHN2016"
@@ -109,7 +124,7 @@ async function lookup(point: Point, revealOnMap: boolean) {
       const detail = datumLabel ? `${resolution} · ${datumLabel}` : resolution;
       showResult("success", detail, payload.elevation);
     } else {
-      const code = response.status === 429 ? "RATE_LIMITED" : payload.error?.code;
+      const code = response?.status === 429 ? "RATE_LIMITED" : payload.error?.code;
       showResult("error", unavailableMessage(code));
     }
   } catch {
@@ -152,37 +167,50 @@ function setInitialMapView() {
   else if (austrianDataset?.scope === "sample") map?.showViennaSample();
 }
 
-async function initializeDataset() {
-  try {
-    const response = await fetch("/api", { signal: AbortSignal.timeout(8_000) });
+function showDatasetCoverage(datasets: Dataset[]) {
+  austrianDataset = datasets.find((dataset) => dataset.id === "at1");
+  germanyDataset = datasets.find((dataset) => dataset.id === "de-dgm1");
+  germanyQuarterMetre = datasets.find((dataset) => dataset.id === "de-dgm025");
+  usDataset = datasets.find((dataset) => dataset.id === "usgs3dep13");
+  icelandDataset = datasets.find((dataset) => dataset.id === "is-dem");
+  globalDataset = datasets.find((dataset) => dataset.id === "glo30");
+  if (!austrianDataset && !usDataset && !globalDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset) {
+    throw new Error("Dataset inactive");
+  }
+
+  const regionalName = austrianDataset?.scope === "sample" ? "Vienna sample" : "Austria";
+  const descriptions = [];
+  if (globalDataset) descriptions.push(`Worldwide · ${globalDataset.resolution} m Copernicus elevation grid`);
+  if (usDataset) descriptions.push(`United States · ${usDataset.resolution} m USGS terrain grid`);
+  if (icelandDataset) descriptions.push(`Iceland · ${icelandDataset.resolution} m terrain grid · Mapterhorn`);
+  if (germanyDataset) descriptions.push(`Germany · ${germanyDataset.resolution} m terrain grid · Mapterhorn`);
+  if (germanyQuarterMetre) descriptions.push(`Baden-Württemberg · ${germanyQuarterMetre.resolution} m terrain grid · Mapterhorn`);
+  if (austrianDataset) descriptions.push(`${regionalName} · ${austrianDataset.resolution} m terrain grid · BEV via Mapterhorn`);
+  const activeRegions = [
+    usDataset && "United States", icelandDataset && "Iceland", (germanyDataset || germanyQuarterMetre) && "Germany",
+    austrianDataset && regionalName,
+  ];
+  mapArea.textContent = globalDataset ? "Worldwide" : activeRegions.filter(Boolean).join(" and ");
+  coverage.textContent = descriptions.join(" / ");
+}
+
+async function loadDatasetMetadata() {
+  if (datasetMetadata && datasetMetadata.expiresAt > performance.now()) return datasetMetadata;
+  metadataRequest ??= (async () => {
+    const expiresAt = performance.now() + 30_000;
+    const response = await fetch("/api", { cache: "no-cache", signal: AbortSignal.timeout(8_000) });
     if (!response.ok) throw new Error("Dataset metadata unavailable");
     const payload: { dataset?: Dataset; datasets?: Dataset[] } = await response.json();
-    const datasets = payload.datasets ?? (payload.dataset ? [payload.dataset] : []);
-    austrianDataset = datasets.find((dataset) => dataset.id === "at1");
-    germanyDataset = datasets.find((dataset) => dataset.id === "de-dgm1");
-    germanyQuarterMetre = datasets.find((dataset) => dataset.id === "de-dgm025");
-    usDataset = datasets.find((dataset) => dataset.id === "usgs3dep13");
-    icelandDataset = datasets.find((dataset) => dataset.id === "is-dem");
-    globalDataset = datasets.find((dataset) => dataset.id === "glo30");
-    if (!austrianDataset && !usDataset && !globalDataset && !germanyDataset && !germanyQuarterMetre && !icelandDataset) {
-      throw new Error("Dataset inactive");
-    }
+    showDatasetCoverage(payload.datasets ?? (payload.dataset ? [payload.dataset] : []));
+    datasetMetadata = { generation: elevationGeneration(response.headers), expiresAt };
+    return datasetMetadata;
+  })().finally(() => { metadataRequest = undefined; });
+  return metadataRequest;
+}
 
-    const regionalName = austrianDataset?.scope === "sample" ? "Vienna sample" : "Austria";
-    const descriptions = [];
-    if (globalDataset) descriptions.push(`Worldwide · ${globalDataset.resolution} m Copernicus elevation grid`);
-    if (usDataset) descriptions.push(`United States · ${usDataset.resolution} m USGS terrain grid`);
-    if (icelandDataset) descriptions.push(`Iceland · ${icelandDataset.resolution} m terrain grid · Mapterhorn`);
-    if (germanyDataset) descriptions.push(`Germany · ${germanyDataset.resolution} m terrain grid · Mapterhorn`);
-    if (germanyQuarterMetre) descriptions.push(`Baden-Württemberg · ${germanyQuarterMetre.resolution} m terrain grid · Mapterhorn`);
-    if (austrianDataset) descriptions.push(`${regionalName} · ${austrianDataset.resolution} m terrain grid · BEV via Mapterhorn`);
-    const activeRegions = [
-      usDataset && "United States", icelandDataset && "Iceland", (germanyDataset || germanyQuarterMetre) && "Germany",
-      austrianDataset && regionalName,
-    ];
-    mapArea.textContent = globalDataset ? "Worldwide" : activeRegions.filter(Boolean).join(" and ");
-    coverage.textContent = descriptions.join(" / ");
-
+async function initializeDataset() {
+  try {
+    await loadDatasetMetadata();
     setInitialMapView();
     if (!userHasSelected) void lookup(selected, false);
   } catch {

@@ -5,10 +5,13 @@ import type { Location, TerrainCatalog, TerrainSample, TerrainStorage } from '..
 const MAX_LOCATIONS = 32;
 const MAX_BODY_BYTES = 8192;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const textEncoder = new TextEncoder();
+const metadataCache = 'private, no-cache';
+const elevationCache = 'private, max-age=60, must-revalidate';
 
 const responseHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Expose-Headers': 'Retry-After, Link',
+  'Access-Control-Expose-Headers': 'Retry-After, Link, ETag, X-Elevation-Generation',
   'Cache-Control': 'no-store',
   'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
   'Cross-Origin-Resource-Policy': 'cross-origin',
@@ -37,10 +40,41 @@ interface ApiServices {
   catalog: () => TerrainCatalog;
   storage: TerrainStorage;
   allow: (count: number) => Promise<boolean>;
+  cacheGeneration: string;
 }
 
 function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
   return Response.json(body, { status, headers: { ...responseHeaders, ...headers } });
+}
+
+async function digest(content: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', textEncoder.encode(content)));
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function matchesValidator(value: string | null, tag: string): boolean {
+  if (value === null) return false;
+  if (value.trim() === '*') return true;
+  // Compare opaque tags weakly and keep commas inside a quoted tag.
+  for (const match of value.matchAll(/(?:^|,)\s*(?:W\/)?"([^"]*)"(?=\s*(?:,|$))/g)) {
+    if (match[1] === tag) return true;
+  }
+  return false;
+}
+
+async function cacheableJson(request: Request, value: unknown, policy: string, generation: string): Promise<Response> {
+  const body = JSON.stringify(value);
+  const [version, tag] = await Promise.all([digest(generation), digest(`${generation}\n${body}`)]);
+  const headers = {
+    ...responseHeaders,
+    'Cache-Control': policy,
+    'X-Elevation-Generation': version,
+    ETag: `W/"${tag}"`,
+  };
+  if (matchesValidator(request.headers.get('If-None-Match'), tag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(body, { headers: { ...headers, 'Content-Type': 'application/json' } });
 }
 
 function invalidRequest(message: string): ApiError {
@@ -123,7 +157,7 @@ export async function handleApi(request: Request, services: ApiServices): Promis
         status: 204,
         headers: {
           ...responseHeaders, Allow: allow, 'Access-Control-Allow-Methods': allow,
-          'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600',
+          'Access-Control-Allow-Headers': 'Content-Type, If-None-Match', 'Access-Control-Max-Age': '600',
         },
       });
     }
@@ -135,7 +169,7 @@ export async function handleApi(request: Request, services: ApiServices): Promis
       if (url.search) throw invalidRequest('This route does not accept query parameters.');
       const datasets = await services.catalog().metadata(services.storage);
       const dataset = datasets.find(({ id }) => id === 'at1') ?? datasets[0];
-      return json({ dataset, datasets, limits: { maxLocations: MAX_LOCATIONS } });
+      return await cacheableJson(request, { dataset, datasets, limits: { maxLocations: MAX_LOCATIONS } }, metadataCache, services.cacheGeneration);
     }
 
     const single = request.method === 'GET';
@@ -152,7 +186,7 @@ export async function handleApi(request: Request, services: ApiServices): Promis
     if (single) {
       const sample = samples[0];
       if (!sample) return json({ error: noData }, 404);
-      return json(result(locations[0], sample));
+      return await cacheableJson(request, result(locations[0], sample), elevationCache, services.cacheGeneration);
     }
     return json({ results: locations.map((location, index) => {
       const sample = samples[index];
