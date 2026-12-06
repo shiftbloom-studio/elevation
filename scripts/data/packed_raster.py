@@ -57,7 +57,8 @@ def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg
         output.seek(header_size)
         for y in range(0, height, TILE_SIZE):
             stripe = Window(window.col_off, window.row_off + y, width, min(TILE_SIZE, height - y))
-            source = raster.read(1, window=stripe, masked=True).filled(np.nan)
+            # The supported integer source samples are also exactly representable in Float32.
+            source = raster.read(1, window=stripe, masked=True, out_dtype="float32").filled(np.nan)
             if np.isinf(source).any():
                 raise ReleaseError(f"Nonfinite terrain value in {raster.name}.")
             for x in range(0, width, TILE_SIZE):
