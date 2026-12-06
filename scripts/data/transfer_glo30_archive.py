@@ -58,7 +58,11 @@ USGS3DEP13 = Archive(
     "usgs3dep13", 192_578_897_920, "9d267fa871a08ad6127adb51ee9cabc2",
     1_392, '"d8410eee4e4a1dd547033ee6c8bbc607-5740"',
 )
-ARCHIVES = {archive.name: archive for archive in (GLO30, USGS3DEP13)}
+ICELAND = Archive(
+    "is", 1_701_160_960, "4d80c7f53fc39d9a4a40a192297604f3",
+    1, '"77635378437b06a4631bbe634e66ff80-203"',
+)
+ARCHIVES = {archive.name: archive for archive in (GLO30, USGS3DEP13, ICELAND)}
 GERMANY_SOURCES_PATH = Path(__file__).with_name("germany-sources.json")
 BUCKET = "elevation-at"
 MIB = 1024 * 1024
