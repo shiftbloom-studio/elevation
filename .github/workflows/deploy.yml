@@ -16,6 +16,7 @@ on:
           - us
           - de
           - is
+          - regional
           - archive-global
           - import-global
           - archive-us
@@ -24,17 +25,180 @@ on:
           - import-de
           - archive-is
           - import-is
+          - archive-regional
+          - import-regional
+          - prepare-regional
+          - publish-regional
+      regional_batch:
+        description: Comma-separated Mapterhorn source IDs or an import preset
+        required: false
+        type: string
+      regional_sources:
+        description: Comma-separated sources to publish, including earlier imports (defaults to the batch)
+        required: false
+        type: string
+      regional_release:
+        description: Immutable regional release to publish or activate
+        required: false
+        type: string
+        default: mapterhorn-regional-v1
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
+  group: ${{ endsWith(inputs.dataset, '-regional') && format('elevation-{0}-{1}', inputs.dataset, inputs.regional_release) || endsWith(inputs.dataset, '-is') && 'elevation-is-import' || endsWith(inputs.dataset, '-de') && 'elevation-de-import' || endsWith(inputs.dataset, '-us') && 'elevation-us-import' || endsWith(inputs.dataset, '-global') && 'elevation-global-import' || 'elevation-deploy' }}
   cancel-in-progress: false
 
 jobs:
+  plan-regional:
+    if: endsWith(inputs.dataset, '-regional')
+    name: Plan the Mapterhorn regional archive and raster batches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      archives: ${{ steps.matrix.outputs.archives }}
+      imports: ${{ steps.matrix.outputs.imports }}
+      sources: ${{ steps.matrix.outputs.sources }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Validate regional source IDs and compute raster shards
+        id: matrix
+        env:
+          REGIONAL_OPERATION: ${{ inputs.dataset }}
+          REGIONAL_BATCH: ${{ inputs.regional_batch }}
+          REGIONAL_SOURCES: ${{ inputs.regional_sources }}
+          REGIONAL_RELEASE: ${{ inputs.regional_release }}
+        run: |
+          if [[ ! $REGIONAL_RELEASE =~ ^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$ ]]; then
+            echo 'Choose a regional release ID starting with mapterhorn-regional-.'
+            exit 1
+          fi
+          python scripts/data/regional_sources.py matrix --operation "$REGIONAL_OPERATION" --batch "$REGIONAL_BATCH" --sources "$REGIONAL_SOURCES" > "$RUNNER_TEMP/regional-plan.json"
+          python - "$RUNNER_TEMP/regional-plan.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1]) as plan:
+              selected = json.load(plan)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key in ("archives", "imports"):
+                  print(f"{key}={json.dumps(selected[key], separators=(',', ':'))}", file=out)
+              print(f"sources={selected['sources']}", file=out)
+          PY
+
+  archive-regional:
+    needs: plan-regional
+    if: endsWith(inputs.dataset, '-regional') && inputs.dataset != 'publish-regional'
+    name: Transfer regional Mapterhorn archive ${{ matrix.source }} into R2
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        source: ${{ fromJSON(needs.plan-regional.outputs.archives) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'boto3==1.44.18' 'botocore==1.44.18'
+      - name: Stream, verify, and index the regional archive
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          ARCHIVE_SOURCE: ${{ matrix.source }}
+        run: python -u scripts/data/transfer_glo30_archive.py --source "$ARCHIVE_SOURCE" --workers 8 --part-mib 128
+
+  import-regional:
+    needs: [plan-regional, archive-regional]
+    if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
+    name: Import regional raster ${{ matrix.source }} shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 24
+      matrix:
+        include: ${{ fromJSON(needs.plan-regional.outputs.imports) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/data/requirements.txt
+      - name: Pack and verify one regional raster shard
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          SOURCE: ${{ matrix.source }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        run: python -u scripts/data/import_regional.py import --source "$SOURCE" --shard "$SHARD" --shards "$SHARDS"
+
+  index-regional:
+    needs: [plan-regional, import-regional]
+    if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
+    name: Index the completed regional raster ${{ matrix.source }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        source: ${{ fromJSON(needs.plan-regional.outputs.archives) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/data/requirements.txt
+      - name: Publish the verified source descriptor and index
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          SOURCE: ${{ matrix.source }}
+        run: python -u scripts/data/import_regional.py index --source "$SOURCE"
+
+  publish-regional:
+    needs: [plan-regional, index-regional]
+    if: always() && !cancelled() && needs.plan-regional.result == 'success' && (inputs.dataset == 'publish-regional' || (inputs.dataset == 'import-regional' && needs.index-regional.result == 'success'))
+    name: Publish and verify the regional release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/data/requirements.txt
+      - name: Build and verify the cumulative immutable release
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
+          REGIONAL_RELEASE: ${{ inputs.regional_release }}
+          REGIONAL_SOURCES: ${{ needs.plan-regional.outputs.sources }}
+        run: |
+          python -u scripts/data/import_regional.py publish --release "$REGIONAL_RELEASE" --sources "$REGIONAL_SOURCES"
+          python -u scripts/data/import_regional.py verify --release "$REGIONAL_RELEASE"
+
   archive:
-    if: startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-')
+    if: ${{ !endsWith(inputs.dataset, '-regional') && (startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-')) }}
     name: Transfer the original Mapterhorn ${{ matrix.source }} archive into R2
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -61,7 +225,7 @@ jobs:
 
   import-raster:
     needs: archive
-    if: startsWith(inputs.dataset, 'import-')
+    if: startsWith(inputs.dataset, 'import-') && inputs.dataset != 'import-regional'
     name: Import ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -110,7 +274,7 @@ jobs:
           python -u "scripts/data/$IMPORTER" verify
 
   deploy:
-    if: github.ref == 'refs/heads/main' && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
+    if: github.ref == 'refs/heads/main' && !endsWith(inputs.dataset, '-regional') && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -120,6 +284,7 @@ jobs:
       US_RELEASE: usgs3dep13-mapterhorn-v1
       DE_RELEASE: de-mapterhorn-v1
       IS_RELEASE: is-mapterhorn-v1
+      MAPTERHORN_RELEASE: ${{ inputs.regional_release }}
       ELEVATION_ORIGIN: https://elevation.shiftbloom.studio
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,6 +369,9 @@ jobs:
           if [[ -n ${IS_DATASET_RELEASE:-} ]]; then
             python -u scripts/data/import_iceland.py verify
           fi
+          if [[ -n ${MAPTERHORN_DATASET_RELEASE:-} ]]; then
+            python -u scripts/data/import_regional.py verify --release "$MAPTERHORN_DATASET_RELEASE"
+          fi
       - run: npm ci
       - name: Verify the Worker API with live R2 data
         env:
@@ -222,7 +390,10 @@ jobs:
               'ELEVATION_R2_ACCESS_KEY_ID': access_key,
               'ELEVATION_R2_SECRET_ACCESS_KEY': secret_key,
           }
-          for name in ('DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE', 'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE', 'ELEVATION_ORIGIN'):
+          for name in (
+              'DATASET_RELEASE', 'DATASET_SCOPE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE',
+              'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE', 'MAPTERHORN_DATASET_RELEASE', 'ELEVATION_ORIGIN',
+          ):
               if name in os.environ:
                   environment[name] = os.environ[name]
           os.execvpe('node', ['node', 'scripts/verify-deploy.mjs', 'raster'], environment)
@@ -245,6 +416,9 @@ jobs:
           fi
           if [[ -n ${IS_DATASET_RELEASE:-} ]]; then
             args+=(--var "IS_DATASET_RELEASE:$IS_DATASET_RELEASE")
+          fi
+          if [[ -n ${MAPTERHORN_DATASET_RELEASE:-} ]]; then
+            args+=(--var "MAPTERHORN_DATASET_RELEASE:$MAPTERHORN_DATASET_RELEASE")
           fi
           npm run deploy -- "${args[@]}"
       - name: Verify the deployed API

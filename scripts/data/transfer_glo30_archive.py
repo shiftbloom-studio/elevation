@@ -28,6 +28,7 @@ class Archive:
     tiff_count: int
     etag: str
     mirror_etag: str | None = None
+    use_mirror: bool = True
 
     @property
     def key(self):
@@ -39,8 +40,10 @@ class Archive:
 
     @property
     def urls(self):
-        return (
-            (f"https://download.mapterhorn.com/sources/{self.name}.tar", self.etag),
+        primary = ((f"https://download.mapterhorn.com/sources/{self.name}.tar", self.etag),)
+        if not self.use_mirror:
+            return primary
+        return primary + (
             (f"https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/{self.name}.tar",
              self.mirror_etag or self.etag),
         )
@@ -66,7 +69,7 @@ ARCHIVES = {archive.name: archive for archive in (GLO30, USGS3DEP13, ICELAND)}
 GERMANY_SOURCES_PATH = Path(__file__).with_name("germany-sources.json")
 BUCKET = "elevation-at"
 MIB = 1024 * 1024
-MAX_INDEX_BYTES = 16 * MIB
+MAX_INDEX_BYTES = 64 * MIB
 TAR_BLOCK = tarfile.BLOCKSIZE
 TAR_METADATA = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
 SOURCE_HEADERS = {
@@ -98,6 +101,13 @@ def germany_sources():
 
 def germany_archive(entry):
     return Archive(entry["source"], entry["size"], entry["md5"], entry["tiffCount"], entry["etag"], entry["mirrorEtag"])
+
+
+def regional_archive(entry):
+    source = entry["source"]
+    if entry.get("hold"):
+        raise TransferError(f"{source}: {entry['hold']}")
+    return Archive(source, entry["size"], entry["md5"], entry["tiffCount"], entry["etag"], entry.get("mirrorEtag"), "mirrorEtag" in entry)
 
 
 def pax_fields(data):
@@ -448,12 +458,15 @@ def main():
     options = parser.parse_args()
     archive = ARCHIVES.get(options.source)
     if not archive:
+        from regional_sources import load_regional_sources
+
         try:
-            archive = germany_archive(germany_sources()[options.source])
+            german = germany_sources().get(options.source)
+            archive = germany_archive(german) if german else regional_archive(load_regional_sources()[options.source])
         except KeyError:
             parser.error(f"Unknown Mapterhorn source {options.source!r}.")
         except (OSError, ValueError, TransferError) as error:
-            parser.error(f"Could not load the pinned German archive catalog ({type(error).__name__}).")
+            parser.error(str(error))
     part_bytes = options.part_mib * MIB
     if (not 1 <= options.workers <= 16 or not 5 <= options.part_mib <= 512
             or options.workers * options.part_mib > 2048 or math.ceil(archive.size / part_bytes) > 10_000):

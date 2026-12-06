@@ -8,7 +8,7 @@ The public API is configured for `https://elevation.shiftbloom.studio/api`. The 
 curl http://127.0.0.1:8787/api
 ```
 
-`datasets` lists the active rasters in order of increasing cell size. Each entry identifies its release, source, producer, vertical datum and scope. The existing `dataset` field holds the first entry. The scopes are `sample`, `national` and `global`. `limits.maxLocations` is the maximum number of points in one batch.
+`datasets` lists the active rasters in order of increasing cell size. Each entry identifies its release, source, producer, vertical datum and scope. The existing `dataset` field identifies the Austria release when it is active. The scopes are `sample`, `regional`, `national` and `global`. `limits.maxLocations` is the maximum number of points in one batch.
 
 The API selects the first valid cell in resolution order. The available rasters are Germany's 25 cm (`de-dgm025`) and 1 m (`de-dgm1`) state models, Austria's 1 m BEV model (`at1`), the 10 m USGS 3DEP (`usgs3dep13`) and ÍslandsDEM (`is-dem`) models, and the nominal 30 m Copernicus surface model (`glo30`). A point with no valid cell in any active raster returns `NO_DATA`. The GLO-30 surface model can include trees and buildings. [Mapterhorn source catalogue](https://mapterhorn.com/attribution/) · [USGS 3DEP catalogue](https://data.usgs.gov/datacatalog/data/USGS%3A3a81321b-c153-416f-98b7-cc8e5f0e17c3) · [Copernicus product description](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM)
 
@@ -17,6 +17,8 @@ Each height retains its source reference. The API reports EVRF2000 Austria (EPSG
 German results report the state reference. Most sources use DHHN2016 (EPSG:7837). The Schleswig-Holstein archive uses DHHN92 (EPSG:5783). The German entries in `datasets` include a `sources` list with attribution and the source-specific datum. [German DGM1 documentation](https://sg.geodatenzentrum.de/web_public/gdz/dokumentation/deu/dgm1.pdf#page=4)
 
 ÍslandsDEM values use the native ISN2016 Lambert grid (EPSG:8088) and ISH2004 height reference (EPSG:8089). Cells outside its coverage or masked as NoData use the global model when it has a valid cell. [ÍslandsDEM source catalogue](https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361)
+
+Additional Mapterhorn regional releases group their sources by cell size. For example, `mapterhorn-0-5m` identifies 0.5 m cells. The metadata `sources` lists the native dataset names, regions, producers and attribution for that resolution. The API returns the archive's ID in `sourceId` and the native projection in `horizontalCrs`. When several resolutions cover a point, the API tries the finest valid cell first.
 
 ## Single location
 
@@ -33,11 +35,11 @@ Use exactly one `lat` and one `lon` parameter. `lng` and `long` are accepted in 
 | `elevation` | number | Sampled elevation in the source height reference |
 | `unit` | string | `m` |
 | `resolution` | number | Nominal raster cell size in metres |
-| `dataset` | string | `at1`, `de-dgm1`, `de-dgm025`, `usgs3dep13`, `is-dem` or `glo30` |
+| `dataset` | string | Active dataset ID from `GET /api` |
 | `release` | string | Version of the dataset used for the lookup |
 | `verticalDatum` | string | Source height reference |
-| `sourceId` | string | Mapterhorn state source ID for German results or `is` for ÍslandsDEM |
-| `horizontalCrs` | string | Native raster CRS for German and ÍslandsDEM results |
+| `sourceId` | string | Mapterhorn archive source ID for regional, German and ÍslandsDEM results |
+| `horizontalCrs` | string | Native horizontal raster CRS when available |
 
 ## Multiple locations
 

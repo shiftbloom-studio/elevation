@@ -21,6 +21,26 @@ the native grid.
 https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361
 https://creativecommons.org/licenses/by/4.0/
 
+Regional terrain: individual data providers and attribution terms are listed
+in the active sources in the Elevation API metadata. Elevation repackages the
+samples for lookup in their native raster grids.
+https://elevation.shiftbloom.studio/api
+https://mapterhorn.com/attribution/
+
+Faroe Islands: Data from the Faroese Environment Agency, Umhvørvisstovan,
+DTM hæddarmodell, via Mapterhorn. Archive downloaded December 2026.
+https://www.foroyakort.fo/um-foeroyakort/terms-and-conditions-in-english
+
+Taiwan: Department of Land Administration, Ministry of the Interior,
+2024 edition of the 20-meter grid digital terrain model for the entire Taiwan
+area, Open Government Data License v1.0, via Mapterhorn.
+https://data.gov.tw/en/datasets/169807
+
+France: IGN RGE ALTI and LiDAR HD, Licence Ouverte / Open Licence 2.0,
+via Mapterhorn. Consult the IGN product pages for the source update dates.
+https://geoservices.ign.fr/rgealti
+https://geoservices.ign.fr/lidarhd
+
 Germany terrain from the following state surveying authorities, via Mapterhorn.
 Elevation repackages the original float samples and preserves their source grids.
 https://mapterhorn.com/attribution/

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
+import proj4 from 'proj4';
 import { cellFor, TerrainCatalog, TerrainDataset, TILE_BYTES } from '../src/core/terrain.ts';
 import { handleApi } from '../src/worker/api.ts';
 import worker from '../src/worker/index.ts';
@@ -161,7 +162,7 @@ function packDegree(west, south, samples, {
   }, samples);
 }
 
-function packRaster({ width, height, west, north, step, reference, magic = 'G30A' }, samples) {
+function packRaster({ width, height, west, north, step, yStep = step, reference, magic = 'G30A' }, samples) {
   const blockColumns = Math.ceil(width / 256);
   const blockCount = blockColumns * Math.ceil(height / 256);
   const header = Buffer.alloc(48 + (blockCount + 1) * 4);
@@ -179,7 +180,7 @@ function packRaster({ width, height, west, north, step, reference, magic = 'G30A
   header.writeDoubleLE(west, 8);
   header.writeDoubleLE(north, 16);
   header.writeDoubleLE(step, 24);
-  header.writeDoubleLE(step, 32);
+  header.writeDoubleLE(yStep, 32);
   header.writeUInt32LE(header.length, 40);
   header.writeUInt32LE(reference, 44);
   const chunks = [header];
@@ -200,7 +201,7 @@ function packRaster({ width, height, west, north, step, reference, magic = 'G30A
   return Buffer.concat(chunks);
 }
 
-function workerFixture(globalRelease, degrees, us, germany, iceland) {
+function workerFixture(globalRelease, degrees, us, germany, iceland, regional) {
   const tile = emptyTile();
   tile.setFloat32(94_884, 171.234, true);
   const objects = new Map([
@@ -236,6 +237,16 @@ function workerFixture(globalRelease, degrees, us, germany, iceland) {
   }
   if (germany) addProjected(germany, 'de-dgm', 110, 90);
   if (iceland) addProjected(iceland, 'is-dem', 150, 60);
+  if (regional) {
+    for (const [key, object] of regional.objects) objects.set(key, object);
+    for (const [key, json] of regional.indexes) {
+      objects.set(`${regional.release}/index/${key}.json`, Buffer.from(JSON.stringify(json)));
+    }
+    objects.set(`${regional.release}/manifest.json`, Buffer.from(JSON.stringify({
+      schema: 1, dataset: 'mapterhorn-regional', scope: 'regional', release: regional.release,
+      layers: regional.layers, coverage: regional.coverage, projections: regional.projections,
+    })));
+  }
   const reads = [];
   const env = {
     DATASET_RELEASE: release,
@@ -243,6 +254,7 @@ function workerFixture(globalRelease, degrees, us, germany, iceland) {
     US_DATASET_RELEASE: us?.release,
     DE_DATASET_RELEASE: germany?.release,
     IS_DATASET_RELEASE: iceland?.release,
+    MAPTERHORN_DATASET_RELEASE: regional?.release,
     API_RATE: { async limit() { return { success: true }; } },
     TERRAIN: {
       async get(key, options) {
@@ -574,4 +586,108 @@ test('reads the native Icelandic inline raster and falls back at its coastal NoD
   assert.deepEqual({ id, producer, verticalDatum, scope }, {
     id: 'is-dem', producer: 'Landmælingar Íslands', verticalDatum: 'EPSG:8089', scope: 'national',
   });
+});
+
+test('samples actual regional bands with native affines, source priorities and dateline coverage', async () => {
+  const regionalRelease = 'mapterhorn-regional-fixture';
+  const island = { latitude: -18.775, longitude: -179.75 };
+  const islandHole = { ...island, longitude: -179.65 };
+  const islandMissingChild = { ...island, longitude: -179.55 };
+  const rotated = { latitude: 35.1, longitude: 33.25 };
+  const projection = '+proj=utm +zone=36 +datum=WGS84 +units=m +no_defs';
+  const [easting, northing] = proj4('EPSG:4326', projection, [rotated.longitude, rotated.latitude]);
+  function layer(id, resolution, extra) {
+    return {
+      id, resolution, name: `${id} terrain`, rasterRelease: `mh-${id}-abc123`,
+      producer: 'Surveying authority', verticalDatum: 'source-defined', attribution: 'https://mapterhorn.com/attribution/',
+      ...extra,
+    };
+  }
+  function bitmap(bits, count = 360 * 180) {
+    const coverage = Buffer.alloc(Math.ceil(count / 8));
+    for (const bit of bits) coverage[bit >> 3] |= 1 << (bit & 7);
+    return coverage.toString('base64');
+  }
+  function degreeCoverage(south, west) {
+    return bitmap([(south + 90) * 360 + west + 180]);
+  }
+
+  const dimensions = { width: 16, height: 8, magic: 'G30D' };
+  const geographicGrid = { ...dimensions, west: 179.5, north: -18.5, step: 0.1, yStep: 0.11, reference: 4326 };
+  const geoBounds = [179.5, -19.38, -178.9, -18.5, 16, 8];
+  const fine = ['islandfine', 0, ...geoBounds, 'EPSG:5703', 0.3048006096, 0, 0, 0, 0.5];
+  const duplicate = ['islandduplicate', 0, ...geoBounds];
+  const coarse = ['islandcoarse', 0, ...geoBounds];
+  const packedWest = easting - (2.8 + 0.2 * 3.2);
+  const packedNorth = northing - (0.15 * 2.8 - 3.2);
+  const mainGrid = {
+    ...dimensions, west: packedWest, north: packedNorth, step: 1, reference: 90_000_001,
+  };
+  const { request, reads } = workerFixture(
+    'glo30-regional-fixture', [[-180, -19, packDegree(-180, -19, [[135, 233, 36]])]],
+    undefined, undefined, undefined,
+    {
+      release: regionalRelease,
+      layers: [
+        layer('islandduplicate', 0.5, { priority: 8 }),
+        layer('islandfine', 1, { resolutions: [0.5], priority: 0 }),
+        layer('islandcoarse', 20),
+        layer('rotated', 1.5, { license: 'CC BY 4.0' }),
+        layer('atlocal', 1),
+      ],
+      coverage: {
+        0.5: degreeCoverage(-19, -180), 20: degreeCoverage(-19, -180),
+        1: degreeCoverage(48, 16), 1.5: degreeCoverage(35, 33),
+      },
+      projections: {
+        4326: { definition: '+proj=longlat +datum=WGS84 +no_defs', geographic: true },
+        90_000_001: { definition: projection, geographic: false, crs: 'LOCAL:36' },
+      },
+      indexes: [
+        ['-19/-180', { children: bitmap([22, 23], 100) }],
+        ['-19/-180/2/2', { rasters: [duplicate, coarse, fine] }],
+        ['-19/-180/2/3', { rasters: [coarse, fine] }],
+        ['35/33', { rasters: [['rotated', 0, 33.2, 35, 33.3, 35.15, 16, 8, null, 2, 0.25, 0.2, 0.15]] }],
+      ],
+      objects: [
+        ['mh-islandfine-abc123/rasters/islandfine/0.g30', packRaster(geographicGrid, [[7, 2, 1.234]])],
+        ['mh-islandduplicate-abc123/rasters/islandduplicate/0.g30', packRaster(geographicGrid, [[7, 2, 12]])],
+        ['mh-islandcoarse-abc123/rasters/islandcoarse/0.g30', packRaster(geographicGrid, [[8, 2, 24.5]])],
+        ['mh-rotated-abc123/rasters/rotated/0.g30', packRaster(mainGrid, [[2, 3, 19.25]])],
+      ],
+    },
+  );
+
+  const metadataResponse = await request(get('/api'));
+  assert.equal(metadataResponse.status, 200);
+  const metadata = await metadataResponse.json();
+  assert.deepEqual(metadata.datasets.map(({ id }) => id), [
+    'mapterhorn-0-5m', 'at1', 'mapterhorn-1m', 'mapterhorn-1-5m', 'mapterhorn-20m', 'glo30',
+  ]);
+  assert.equal(metadata.datasets[0].scope, 'regional');
+  assert.deepEqual(metadata.datasets[0].sources.map(({ id, name }) => [id, name]), [
+    ['islandduplicate', 'islandduplicate terrain'], ['islandfine', 'islandfine terrain'],
+  ]);
+  assert.equal(metadata.datasets[3].sources[0].license, 'CC BY 4.0');
+  assert.equal(reads.filter(({ key }) => key === `${regionalRelease}/manifest.json`).length, 1);
+
+  const response = await request(batch([island, islandHole, islandMissingChild, rotated, vienna, island]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.deepEqual(results.map(({ dataset, elevation }) => [dataset, elevation]), [
+    ['mapterhorn-0-5m', 0.38], ['mapterhorn-20m', 24.5], ['glo30', 36],
+    ['mapterhorn-1-5m', 38.75], ['at1', 171.23], ['mapterhorn-0-5m', 0.38],
+  ]);
+  assert.deepEqual(results[0], {
+    ...island, elevation: 0.38, unit: 'm', resolution: 0.5, dataset: 'mapterhorn-0-5m', release: regionalRelease,
+    verticalDatum: 'EPSG:5703', sourceId: 'islandfine', horizontalCrs: 'EPSG:4326',
+  });
+  assert.equal(results[3].horizontalCrs, 'LOCAL:36');
+  assert.deepEqual(results[5], results[0]);
+  const touched = reads.map(({ key }) => key);
+  assert.equal(touched.filter((key) => key === `${regionalRelease}/index/-19/-180.json`).length, 1);
+  assert.equal(touched.filter((key) => key === `${regionalRelease}/index/-19/-180/2/3.json`).length, 1);
+  assert.ok(!touched.includes(`${regionalRelease}/index/-19/-180/2/4.json`));
+  assert.ok(!touched.includes(`${regionalRelease}/index/48/16.json`));
+  assert.ok(!touched.some((key) => key.includes('/rasters/islandduplicate/')));
 });

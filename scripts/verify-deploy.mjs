@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 const {
   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DATASET_SCOPE, DATASET_RELEASE,
   GLOBAL_DATASET_RELEASE, GLOBAL_RELEASE, US_DATASET_RELEASE, US_RELEASE, DE_DATASET_RELEASE, DE_RELEASE,
-  IS_DATASET_RELEASE, IS_RELEASE, ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
+  IS_DATASET_RELEASE, IS_RELEASE, MAPTERHORN_DATASET_RELEASE, MAPTERHORN_RELEASE,
+  ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
 } = process.env;
 const command = promisify(execFile);
 const austrianDataset = { dataset: 'at1', release: DATASET_RELEASE, resolution: 1, verticalDatum: 'EPSG:9274' };
@@ -18,7 +19,9 @@ const germanDatasets = [
   { dataset: 'de-dgm1', release: DE_DATASET_RELEASE, resolution: 1 },
 ];
 const icelandDataset = { dataset: 'is-dem', release: IS_DATASET_RELEASE, resolution: 10, verticalDatum: 'EPSG:8089' };
-const releaseBindings = { DATASET_RELEASE, GLOBAL_DATASET_RELEASE, US_DATASET_RELEASE, DE_DATASET_RELEASE, IS_DATASET_RELEASE };
+const releaseBindings = {
+  DATASET_RELEASE, GLOBAL_DATASET_RELEASE, US_DATASET_RELEASE, DE_DATASET_RELEASE, IS_DATASET_RELEASE, MAPTERHORN_DATASET_RELEASE,
+};
 
 async function cloudflare(path) {
   assert.match(CLOUDFLARE_ACCOUNT_ID ?? '', /^[\da-f]{32}$/, 'Missing Cloudflare account credentials.');
@@ -44,7 +47,7 @@ async function selectReleases(operation) {
   if (operation === 'sample') return;
   const active = await activeReleases();
   const overlays = [
-    { binding: 'GLOBAL_DATASET_RELEASE', release: GLOBAL_RELEASE, activate: ['global', 'us', 'is'].includes(operation) },
+    { binding: 'GLOBAL_DATASET_RELEASE', release: GLOBAL_RELEASE, activate: ['global', 'us', 'is', 'regional'].includes(operation) },
     { binding: 'US_DATASET_RELEASE', release: US_RELEASE, activate: operation === 'us' },
     { binding: 'DE_DATASET_RELEASE', release: DE_RELEASE, activate: operation === 'de' },
     { binding: 'IS_DATASET_RELEASE', release: IS_RELEASE, activate: operation === 'is' },
@@ -55,6 +58,11 @@ async function selectReleases(operation) {
     if (selected === undefined) continue;
     assert.equal(selected, release, `Unexpected ${binding}. Verify its release before deploying.`);
     await appendFile(GITHUB_ENV, `${binding}=${selected}\n`);
+  }
+  const regional = operation === 'regional' ? MAPTERHORN_RELEASE : active.get('MAPTERHORN_DATASET_RELEASE');
+  if (operation === 'regional' || regional !== undefined) {
+    assert.match(regional ?? '', /^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$/, 'Invalid regional Mapterhorn release.');
+    await appendFile(GITHUB_ENV, `MAPTERHORN_DATASET_RELEASE=${regional}\n`);
   }
 }
 
@@ -75,10 +83,12 @@ function verifyMetadata(metadata) {
   if (US_DATASET_RELEASE) expected.push({ ...usDataset, scope: 'national' });
   if (IS_DATASET_RELEASE) expected.push({ ...icelandDataset, scope: 'national' });
   if (GLOBAL_DATASET_RELEASE) expected.push({ ...globalDataset, scope: 'global' });
-  assert.equal(metadata.datasets.length, expected.length);
+  const regional = MAPTERHORN_DATASET_RELEASE ? metadata.datasets.filter(({ release }) => release === MAPTERHORN_DATASET_RELEASE) : [];
+  const existing = metadata.datasets.filter((dataset) => !regional.includes(dataset));
+  assert.equal(existing.length, expected.length);
   assert.deepEqual(metadata.dataset, metadata.datasets.find(({ id }) => id === austrianDataset.dataset));
   for (const [index, { dataset: id, ...properties }] of expected.entries()) {
-    verifyDataset(metadata.datasets[index], { id, ...properties });
+    verifyDataset(existing[index], { id, ...properties });
   }
   if (DE_DATASET_RELEASE) {
     for (const { dataset, resolution } of germanDatasets) {
@@ -86,11 +96,78 @@ function verifyMetadata(metadata) {
       assert.equal(sources.length, resolution === 0.25 ? 1 : 16, `Unexpected German source count for ${dataset}.`);
     }
   }
+  const regionalSources = new Map();
+  if (MAPTERHORN_DATASET_RELEASE) {
+    assert.ok(regional.length > 0, 'Regional Mapterhorn datasets are missing from the metadata.');
+    for (const dataset of regional) {
+      assert.equal(dataset.source, 'Mapterhorn');
+      assert.ok(typeof dataset.resolution === 'number' && dataset.resolution > 0);
+      assert.equal(dataset.scope, 'regional');
+      assert.equal(dataset.id, `mapterhorn-${String(dataset.resolution).replace('.', '-')}m`);
+      assert.ok(Array.isArray(dataset.sources) && dataset.sources.length > 0);
+      for (const source of dataset.sources) {
+        assert.match(source.id ?? '', /^[a-z0-9]+$/);
+        assert.ok(source.producer && source.attribution && source.verticalDatum);
+        const levels = regionalSources.get(source.id) ?? new Map();
+        levels.set(dataset.resolution, dataset.id);
+        regionalSources.set(source.id, levels);
+      }
+    }
+    console.log(`Verified ${regionalSources.size} regional Mapterhorn sources in the API metadata.`);
+  }
+  return regionalSources;
 }
 
 function checkElevation(result, expected, tolerance) {
   assert.ok(Number.isFinite(result.elevation) && Math.abs(result.elevation - expected) <= tolerance,
     `Unexpected elevation at ${result.latitude}, ${result.longitude}. Got ${result.elevation}, expected ${expected} ± ${tolerance} m.`);
+}
+
+function verifyRegionalResult(result, location, regionalSources) {
+  const dataset = regionalSources.get(result.sourceId)?.get(result.resolution);
+  assert.ok(dataset, `Unlisted Mapterhorn source ${result.sourceId} at ${result.resolution} m.`);
+  verifyDataset(result, { ...location, dataset, unit: 'm', release: MAPTERHORN_DATASET_RELEASE });
+  assert.ok(Number.isFinite(result.elevation) && result.horizontalCrs && result.verticalDatum);
+}
+
+function verifyFinerRegional(result, location, previousResolution, regionalSources) {
+  if (!MAPTERHORN_DATASET_RELEASE || result.release !== MAPTERHORN_DATASET_RELEASE) return false;
+  verifyRegionalResult(result, location, regionalSources);
+  assert.ok(result.resolution < previousResolution, 'The regional raster must improve this point’s resolution.');
+  return true;
+}
+
+async function verifyRegionalLookups(request, regionalSources) {
+  // Samples read at native cell centers from original Mapterhorn archive members.
+  const checks = [
+    { sourceId: 'aatw', latitude: 23.5992281325, longitude: 121.0129343043, elevation: 1434.74, resolution: 20 },
+    { sourceId: 'at10', latitude: 46.5110157204, longitude: 14.8201204402, elevation: 1081.93, resolution: 10, horizontalCrs: 'EPSG:31287' },
+    { sourceId: 'atburgenland', latitude: 47.7965640204, longitude: 17.0748042328, elevation: 118.72, resolution: 5 },
+    { sourceId: 'dkfaroe', latitude: 61.8508804677, longitude: -6.8642371525, elevation: 250.38, resolution: 10, horizontalCrs: 'EPSG:5316' },
+    { sourceId: 'ptmadeira', latitude: 32.7533456963, longitude: -16.9598329256, elevation: 1099.90, resolution: 10, horizontalCrs: 'EPSG:3061' },
+    { sourceId: 'rw', latitude: -1.9430526496, longitude: 29.8725734519, elevation: 1608, resolution: 10, horizontalCrs: 'EPSG:3857' },
+    { sourceId: 'nlcaribischa', latitude: 17.6320099698, longitude: -63.2347894356, elevation: 577.93, resolution: 0.5, horizontalCrs: 'EPSG:32620' },
+    { sourceId: 'frrgealti1stpm', latitude: 47.1361425519, longitude: -56.3472423463, elevation: 118.38, resolution: 1, horizontalCrs: 'EPSG:4467' },
+    { sourceId: 'au5b', latitude: -10.4931195618, longitude: 105.6260036086, elevation: 198.99, resolution: 5, horizontalCrs: 'EPSG:28348' },
+  ].filter(({ sourceId }) => regionalSources.has(sourceId));
+  if (!checks.length) return;
+  const response = await request('/api/elevation', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ locations: checks.map(({ latitude, longitude }) => ({ latitude, longitude })) }),
+  });
+  assert.equal(response.status, 200, 'Regional batch lookup failed.');
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const { results } = await response.json();
+  assert.equal(results.length, checks.length);
+  for (const [index, { sourceId, latitude, longitude, elevation, resolution, horizontalCrs }] of checks.entries()) {
+    const result = results[index];
+    if (result.sourceId !== sourceId && verifyFinerRegional(result, { latitude, longitude }, resolution, regionalSources)) continue;
+    verifyRegionalResult(result, { latitude, longitude }, regionalSources);
+    verifyDataset(result, { sourceId, resolution });
+    if (horizontalCrs) assert.equal(result.horizontalCrs, horizontalCrs);
+    checkElevation(result, elevation, 0.02);
+    console.log(`Verified ${sourceId} at ${result.elevation} m (regional ${resolution} m grid, ${result.verticalDatum}).`);
+  }
 }
 
 async function verifyClientCache(request, path, original, policy) {
@@ -116,7 +193,7 @@ function verifyGermanLookup(result, {
   console.log(`Verified ${name} at ${result.elevation} m (${result.sourceId}, ${result.resolution} m grid, ${result.verticalDatum}).`);
 }
 
-async function verifyLookups(request) {
+async function verifyLookups(request, regionalSources) {
   const vienna = { latitude: 48.2082, longitude: 16.3738 };
   const berlin = { latitude: 52.52, longitude: 13.405 };
   const munich = { latitude: 48.1351, longitude: 11.582 };
@@ -178,12 +255,14 @@ async function verifyLookups(request) {
   assert.deepEqual(results[1], point);
   for (const [index, { name, location, elevation, verticalDatum }] of usChecks.entries()) {
     const result = results[firstUs + index];
+    if (verifyFinerRegional(result, location, usDataset.resolution, regionalSources)) continue;
     verifyDataset(result, { ...usDataset, ...location, unit: 'm', verticalDatum });
     checkElevation(result, elevation, 0.02);
     console.log(`Verified ${name} at ${result.elevation} m (${result.dataset}, ${result.resolution} m grid, ${result.verticalDatum}).`);
   }
   for (const [index, { name, location, elevation }] of usFallbackChecks.entries()) {
     const result = results[firstUsFallback + index];
+    if (verifyFinerRegional(result, location, globalDataset.resolution, regionalSources)) continue;
     verifyDataset(result, { ...globalDataset, ...location, unit: 'm' });
     checkElevation(result, elevation, 0.02);
     console.log(`Verified global fallback for ${name} at ${result.elevation} m.`);
@@ -211,6 +290,7 @@ async function verifyLookups(request) {
       name: 'Berlin centre', location: berlin, sourceId: 'deberlin', horizontalCrs: 'EPSG:25833', elevation: 35.55, tolerance: 1,
     });
   }
+  await verifyRegionalLookups(request, regionalSources);
   if (!GLOBAL_DATASET_RELEASE) {
     if (!DE_DATASET_RELEASE) assert.equal(results[0].error?.code, 'NO_DATA');
     return;
@@ -223,10 +303,11 @@ async function verifyLookups(request) {
       name: 'Munich centre', location: munich, sourceId: 'debayern', horizontalCrs: 'EPSG:25832', elevation: 513.52, tolerance: 1,
     });
   } else {
-    verifyDataset(results[0], { ...globalDataset, ...berlin, unit: 'm' });
-    checkElevation(results[0], 38.72, 0.02);
-    verifyDataset(results[4], { ...globalDataset, ...munich, unit: 'm' });
-    checkElevation(results[4], 515.87, 0.02);
+    for (const [index, location, elevation] of [[0, berlin, 38.72], [4, munich, 515.87]]) {
+      if (verifyFinerRegional(results[index], location, globalDataset.resolution, regionalSources)) continue;
+      verifyDataset(results[index], { ...globalDataset, ...location, unit: 'm' });
+      checkElevation(results[index], elevation, 0.02);
+    }
   }
 }
 
@@ -248,7 +329,9 @@ async function verifyPrivateRaster() {
   const bucket = {
     async get(key, options) {
       assert.match(key, /^[a-z0-9][a-z0-9/_.-]+$/);
-      assert.ok(Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`)));
+      const releaseObject = Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`));
+      const regionalObject = MAPTERHORN_DATASET_RELEASE && /^mh-[a-z0-9]+-[a-f0-9]{12}\//.test(key);
+      assert.ok(releaseObject || regionalObject);
       if (!sizes.has(key)) {
         const size = Number((await readR2('stat', key)).toString().trim());
         assert.ok(Number.isSafeInteger(size) && size > 0, `Missing R2 object ${key}.`);
@@ -269,9 +352,9 @@ async function verifyPrivateRaster() {
   const request = (path, init) => worker.fetch(new Request(new URL(path, ELEVATION_ORIGIN), init), environment, { waitUntil() {} });
   const metadata = await request('/api');
   assert.equal(metadata.status, 200, 'Metadata lookup against R2 failed.');
-  verifyMetadata(await metadata.json());
+  const regionalSources = verifyMetadata(await metadata.json());
   await verifyClientCache(request, '/api', metadata, 'private, no-cache');
-  await verifyLookups(request);
+  await verifyLookups(request, regionalSources);
   console.log('Verified private client cache headers and 304 responses for metadata and elevation.');
   console.log('Verified the Worker API against the private R2 release data.');
 }
@@ -305,10 +388,11 @@ async function verifyDeployment() {
           metadata.datasets?.find(({ id }) => id === 'glo30')?.release === GLOBAL_DATASET_RELEASE &&
           metadata.datasets?.find(({ id }) => id === 'usgs3dep13')?.release === US_DATASET_RELEASE &&
           metadata.datasets?.find(({ id }) => id === 'de-dgm1')?.release === DE_DATASET_RELEASE &&
-          metadata.datasets?.find(({ id }) => id === 'is-dem')?.release === IS_DATASET_RELEASE) {
-        verifyMetadata(metadata);
+          metadata.datasets?.find(({ id }) => id === 'is-dem')?.release === IS_DATASET_RELEASE &&
+          (!MAPTERHORN_DATASET_RELEASE || metadata.datasets?.some(({ release }) => release === MAPTERHORN_DATASET_RELEASE))) {
+        const regionalSources = verifyMetadata(metadata);
         await verifyClientCache(request, '/api', response, 'private, no-cache');
-        await verifyLookups(request);
+        await verifyLookups(request, regionalSources);
         console.log(`Verified the public API on ${ELEVATION_ORIGIN}.`);
         return;
       }
