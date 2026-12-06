@@ -102,7 +102,7 @@ jobs:
           python -u "scripts/data/$IMPORTER" verify
 
   deploy:
-    if: github.ref == 'refs/heads/main' && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
+    if: github.ref == 'refs/heads/main' && (inputs.dataset == 'national' || inputs.dataset == 'sample' || inputs.dataset == 'global' || inputs.dataset == 'us')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:

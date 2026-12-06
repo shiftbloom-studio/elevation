@@ -1,6 +1,6 @@
 import { ByteLimitError, readBytes } from '../core/bytes.ts';
 import { isRecord } from '../core/terrain.ts';
-import type { DatasetMetadata, Location, TerrainCatalog, TerrainStorage } from '../core/terrain.ts';
+import type { Location, TerrainCatalog, TerrainSample, TerrainStorage } from '../core/terrain.ts';
 
 const MAX_LOCATIONS = 32;
 const MAX_BODY_BYTES = 8192;
@@ -100,10 +100,10 @@ async function batchLocations(request: Request): Promise<Location[]> {
   });
 }
 
-function result(location: Location, elevation: number, dataset: DatasetMetadata) {
+function result(location: Location, { elevation, dataset, verticalDatum }: TerrainSample) {
   return {
     ...location, elevation, unit: 'm', resolution: dataset.resolution,
-    dataset: dataset.id, release: dataset.release, verticalDatum: dataset.verticalDatum,
+    dataset: dataset.id, release: dataset.release, verticalDatum,
   };
 }
 
@@ -151,11 +151,11 @@ export async function handleApi(request: Request, services: ApiServices): Promis
     if (single) {
       const sample = samples[0];
       if (!sample) return json({ error: noData }, 404);
-      return json(result(locations[0], sample.elevation, sample.dataset));
+      return json(result(locations[0], sample));
     }
     return json({ results: locations.map((location, index) => {
       const sample = samples[index];
-      return sample ? result(location, sample.elevation, sample.dataset) : { ...location, error: noData };
+      return sample ? result(location, sample) : { ...location, error: noData };
     }) });
   } catch (error) {
     if (error instanceof ApiError) return json({ error: { code: error.code, message: error.message } }, error.status, error.headers);
