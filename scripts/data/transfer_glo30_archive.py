@@ -1,9 +1,10 @@
-"""Stream the pinned Mapterhorn GLO-30 archive into R2 and index its TIFF members."""
+"""Stream a pinned Mapterhorn archive into R2 and index its TIFF members."""
 
 import argparse
 import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import hashlib
 import http.client
 import json
@@ -17,18 +18,44 @@ import urllib.request
 from r2_release import ReleaseError, r2_credentials
 
 
-# Both exact range endpoints were verified independently against the pinned archive.
-SOURCES = (
-    ("https://download.mapterhorn.com/sources/glo30.tar", '"84e28315fbca4c6ea7a106e15f5088d2-9131"'),
-    ("https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/glo30.tar",
-     '"84e28315fbca4c6ea7a106e15f5088d2-9131"'),
+@dataclass(frozen=True)
+class Archive:
+    name: str
+    size: int
+    md5: str
+    tiff_count: int
+    etag: str
+
+    @property
+    def key(self):
+        return f"sources/{self.name}/{self.md5}.tar"
+
+    @property
+    def index_key(self):
+        return f"sources/{self.name}/{self.md5}.index.json"
+
+    @property
+    def urls(self):
+        return (
+            f"https://download.mapterhorn.com/sources/{self.name}.tar",
+            f"https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/{self.name}.tar",
+        )
+
+    @property
+    def md5_metadata(self):
+        return base64.b64encode(bytes.fromhex(self.md5)).decode("ascii")
+
+
+GLO30 = Archive(
+    "glo30", 306_375_178_240, "133453b85b63c4a04538d77956c314d3",
+    24_675, '"84e28315fbca4c6ea7a106e15f5088d2-9131"',
 )
-ARCHIVE_BYTES = 306_375_178_240
-ARCHIVE_MD5 = "133453b85b63c4a04538d77956c314d3"
-ARCHIVE_TIFF_COUNT = 24_675
+USGS3DEP13 = Archive(
+    "usgs3dep13", 192_578_897_920, "9d267fa871a08ad6127adb51ee9cabc2",
+    1_392, '"d8410eee4e4a1dd547033ee6c8bbc607-5740"',
+)
+ARCHIVES = {archive.name: archive for archive in (GLO30, USGS3DEP13)}
 BUCKET = "elevation-at"
-KEY = f"sources/glo30/{ARCHIVE_MD5}.tar"
-INDEX_KEY = f"sources/glo30/{ARCHIVE_MD5}.index.json"
 MIB = 1024 * 1024
 MAX_INDEX_BYTES = 16 * MIB
 TAR_BLOCK = tarfile.BLOCKSIZE
@@ -37,7 +64,6 @@ SOURCE_HEADERS = {
     "User-Agent": "shiftbloom-elevation-cloud-import/1.0",
     "Accept-Encoding": "identity",
 }
-MD5_METADATA = base64.b64encode(bytes.fromhex(ARCHIVE_MD5)).decode("ascii")
 
 
 class TransferError(Exception):
@@ -64,7 +90,8 @@ def pax_fields(data):
 
 
 class TarIndex:
-    def __init__(self):
+    def __init__(self, archive):
+        self.archive = archive
         self.position = 0
         self.pending = bytearray()
         self.skip = 0
@@ -155,7 +182,7 @@ class TarIndex:
                     self.read_header(raw)
 
     def finish(self):
-        if self.position != ARCHIVE_BYTES or self.end_blocks != 2 or len(self.rows) != ARCHIVE_TIFF_COUNT:
+        if self.position != self.archive.size or self.end_blocks != 2 or len(self.rows) != self.archive.tiff_count:
             raise TransferError("The Mapterhorn archive has an incomplete TAR index.")
         return encode_index(self.rows)
 
@@ -171,17 +198,17 @@ def md5(data=b""):
     return hashlib.md5(data, usedforsecurity=False)
 
 
-def source_range(start, end):
+def source_range(archive, start, end):
     length = end - start + 1
     last_error = None
     for attempt in range(6):
-        url, etag = SOURCES[attempt % len(SOURCES)]
-        request = urllib.request.Request(url, headers={**SOURCE_HEADERS, "If-Match": etag, "Range": f"bytes={start}-{end}"})
+        url = archive.urls[attempt % len(archive.urls)]
+        request = urllib.request.Request(url, headers={**SOURCE_HEADERS, "If-Match": archive.etag, "Range": f"bytes={start}-{end}"})
         try:
             with urllib.request.urlopen(request, timeout=90) as response:
                 if (response.status != 206 or response.geturl() != url
-                        or response.headers.get("ETag") != etag
-                        or response.headers.get("Content-Range") != f"bytes {start}-{end}/{ARCHIVE_BYTES}"
+                        or response.headers.get("ETag") != archive.etag
+                        or response.headers.get("Content-Range") != f"bytes {start}-{end}/{archive.size}"
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise TransferError("incorrect range response or snapshot validator")
                 body = response.read(length + 1)
@@ -195,11 +222,11 @@ def source_range(start, end):
     raise TransferError(f"Mapterhorn range {start}-{end} failed after retries ({last_error}).")
 
 
-def fetch_upload_part(client, upload_id, number, start, end):
-    body = source_range(start, end)
+def fetch_upload_part(client, archive, upload_id, number, start, end):
+    body = source_range(archive, start, end)
     digest = md5(body)
     result = client.upload_part(
-        Bucket=BUCKET, Key=KEY, UploadId=upload_id, PartNumber=number,
+        Bucket=BUCKET, Key=archive.key, UploadId=upload_id, PartNumber=number,
         Body=body, ContentLength=len(body), ContentMD5=base64.b64encode(digest.digest()).decode("ascii"),
     )
     etag = result.get("ETag")
@@ -208,13 +235,13 @@ def fetch_upload_part(client, upload_id, number, start, end):
     return body, etag, digest.digest()
 
 
-def archive_parts(read_part, part_bytes, workers):
-    part_count = math.ceil(ARCHIVE_BYTES / part_bytes)
-    ranges = iter(enumerate(range(0, ARCHIVE_BYTES, part_bytes), start=1))
+def archive_parts(archive, read_part, part_bytes, workers):
+    part_count = math.ceil(archive.size / part_bytes)
+    ranges = iter(enumerate(range(0, archive.size, part_bytes), start=1))
     full_hash = md5()
     parts_hash = md5()
     parts = []
-    index = TarIndex()
+    index = TarIndex(archive)
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = deque()
@@ -223,7 +250,7 @@ def archive_parts(read_part, part_bytes, workers):
             next_range = next(ranges, None)
             if next_range is not None:
                 number, start = next_range
-                end = min(start + part_bytes, ARCHIVE_BYTES) - 1
+                end = min(start + part_bytes, archive.size) - 1
                 pending.append((number, pool.submit(read_part, number, start, end)))
 
         for _ in range(workers):
@@ -240,11 +267,11 @@ def archive_parts(read_part, part_bytes, workers):
             del body, job
             enqueue()
             if number % 10 == 0 or number == part_count:
-                completed_mib = min(number * part_bytes, ARCHIVE_BYTES) / MIB
+                completed_mib = min(number * part_bytes, archive.size) / MIB
                 speed = completed_mib / max(time.monotonic() - started, 0.001)
                 print(f"Verified {number}/{part_count} archive parts ({speed:.1f} MiB/s).", flush=True)
 
-    if full_hash.hexdigest() != ARCHIVE_MD5:
+    if full_hash.hexdigest() != archive.md5:
         raise TransferError("The complete source does not match the pinned Mapterhorn archive MD5.")
     return parts, f'"{parts_hash.hexdigest()}-{part_count}"', index.finish()
 
@@ -258,20 +285,20 @@ def object_head(client, client_error, key):
         raise
 
 
-def verify_metadata(head, expected_etag):
-    if (head.get("ContentLength") != ARCHIVE_BYTES or head.get("ETag") != expected_etag
-            or head.get("Metadata", {}).get("md5chksum") != MD5_METADATA):
+def verify_metadata(archive, head, expected_etag):
+    if (head.get("ContentLength") != archive.size or head.get("ETag") != expected_etag
+            or head.get("Metadata", {}).get("md5chksum") != archive.md5_metadata):
         raise TransferError("The R2 archive has unexpected length, ETag or checksum metadata.")
 
 
-def read_existing_part(client, etag, start, end):
+def read_existing_part(client, archive, etag, start, end):
     length = end - start + 1
     last_error = None
     for attempt in range(5):
         try:
-            existing = client.get_object(Bucket=BUCKET, Key=KEY, IfMatch=etag, Range=f"bytes={start}-{end}")
+            existing = client.get_object(Bucket=BUCKET, Key=archive.key, IfMatch=etag, Range=f"bytes={start}-{end}")
             with existing["Body"] as body:
-                if (existing.get("ContentRange") != f"bytes {start}-{end}/{ARCHIVE_BYTES}"
+                if (existing.get("ContentRange") != f"bytes {start}-{end}/{archive.size}"
                         or existing.get("ContentLength") != length or existing.get("ETag") != etag):
                     raise TransferError("Unexpected R2 archive range response.")
                 data = body.read(length + 1)
@@ -289,17 +316,17 @@ def index_metadata(encoded, archive_etag):
     return {"archiveetag": archive_etag.strip('"'), "sha256": hashlib.sha256(encoded).hexdigest()}
 
 
-def verify_index(client, head, archive_etag):
+def verify_index(client, archive, head, archive_etag):
     size = head.get("ContentLength")
     if not isinstance(size, int) or not 1 <= size <= MAX_INDEX_BYTES or not head.get("ETag"):
         raise TransferError("An existing R2 TIFF index has unexpected metadata.")
-    response = client.get_object(Bucket=BUCKET, Key=INDEX_KEY, IfMatch=head["ETag"])
+    response = client.get_object(Bucket=BUCKET, Key=archive.index_key, IfMatch=head["ETag"])
     with response["Body"] as body:
         encoded = body.read(size + 1)
     if len(encoded) != size or head.get("Metadata") != index_metadata(encoded, archive_etag):
         raise TransferError("The R2 TIFF index does not match the verified archive snapshot.")
     rows = json.loads(encoded)
-    if not isinstance(rows, list) or len(rows) != ARCHIVE_TIFF_COUNT or encoded != encode_index(rows):
+    if not isinstance(rows, list) or len(rows) != archive.tiff_count or encoded != encode_index(rows):
         raise TransferError("The R2 TIFF index did not contain the expected compact rows.")
     last_end = 0
     names = set()
@@ -309,57 +336,57 @@ def verify_index(client, head, archive_etag):
         name, start, length = row
         if (not isinstance(name, str) or name in names or not name.lower().endswith((".tiff", ".tif"))
                 or type(start) is not int or type(length) is not int or length <= 0 or start < last_end
-                or start % TAR_BLOCK or start + length > ARCHIVE_BYTES):
+                or start % TAR_BLOCK or start + length > archive.size):
             raise TransferError("Invalid TIFF range in the R2 archive index.")
         last_end = start + length
         names.add(name)
-    print(f"Verified {len(rows):,} indexed TIFFs at {BUCKET}/{INDEX_KEY}.", flush=True)
+    print(f"Verified {len(rows):,} indexed TIFFs at {BUCKET}/{archive.index_key}.", flush=True)
 
 
-def transfer(client, client_error, part_bytes, workers):
-    head = object_head(client, client_error, KEY)
+def transfer(client, client_error, archive, part_bytes, workers):
+    head = object_head(client, client_error, archive.key)
     if head is None:
-        etag, encoded = upload_archive(client, part_bytes, workers)
+        etag, encoded = upload_archive(client, archive, part_bytes, workers)
     else:
         etag = head.get("ETag")
         if not etag:
             raise TransferError("An existing R2 archive has no ETag.")
-        verify_metadata(head, etag)
-        index_head = object_head(client, client_error, INDEX_KEY)
+        verify_metadata(archive, head, etag)
+        index_head = object_head(client, client_error, archive.index_key)
         if index_head is not None:
-            verify_index(client, index_head, etag)
+            verify_index(client, archive, index_head, etag)
             return
         print("The archive exists in R2. Reading its ranges to verify and rebuild the missing index.", flush=True)
-        _, _, encoded = archive_parts(lambda _, start, end: read_existing_part(client, etag, start, end), part_bytes, workers)
+        _, _, encoded = archive_parts(archive, lambda _, start, end: read_existing_part(client, archive, etag, start, end), part_bytes, workers)
 
     client.put_object(
-        Bucket=BUCKET, Key=INDEX_KEY, Body=encoded, ContentType="application/json", IfNoneMatch="*",
+        Bucket=BUCKET, Key=archive.index_key, Body=encoded, ContentType="application/json", IfNoneMatch="*",
         ContentMD5=base64.b64encode(md5(encoded).digest()).decode("ascii"), Metadata=index_metadata(encoded, etag),
     )
-    verify_index(client, client.head_object(Bucket=BUCKET, Key=INDEX_KEY), etag)
+    verify_index(client, archive, client.head_object(Bucket=BUCKET, Key=archive.index_key), etag)
 
 
-def upload_archive(client, part_bytes, workers):
+def upload_archive(client, archive, part_bytes, workers):
     entry = client.create_multipart_upload(
-        Bucket=BUCKET, Key=KEY, ContentType="application/x-tar", Metadata={"md5chksum": MD5_METADATA},
+        Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata={"md5chksum": archive.md5_metadata},
     )
     upload_id = entry["UploadId"]
     completed = False
     try:
-        read_part = lambda number, start, end: fetch_upload_part(client, upload_id, number, start, end)
-        parts, etag, encoded = archive_parts(read_part, part_bytes, workers)
+        read_part = lambda number, start, end: fetch_upload_part(client, archive, upload_id, number, start, end)
+        parts, etag, encoded = archive_parts(archive, read_part, part_bytes, workers)
         response = client.complete_multipart_upload(
-            Bucket=BUCKET, Key=KEY, UploadId=upload_id, MultipartUpload={"Parts": parts}, IfNoneMatch="*",
+            Bucket=BUCKET, Key=archive.key, UploadId=upload_id, MultipartUpload={"Parts": parts}, IfNoneMatch="*",
         )
         completed = True
         if response.get("ETag") != etag:
             raise TransferError("R2 returned an unexpected composite ETag after completing the multipart upload.")
-        verify_metadata(client.head_object(Bucket=BUCKET, Key=KEY), etag)
+        verify_metadata(archive, client.head_object(Bucket=BUCKET, Key=archive.key), etag)
         return etag, encoded
     finally:
         if not completed:
             try:
-                client.abort_multipart_upload(Bucket=BUCKET, Key=KEY, UploadId=upload_id)
+                client.abort_multipart_upload(Bucket=BUCKET, Key=archive.key, UploadId=upload_id)
             except Exception:
                 print("R2 did not confirm aborting this run's multipart upload.", file=sys.stderr, flush=True)
 
@@ -385,17 +412,19 @@ def make_client(workers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", choices=ARCHIVES, default="glo30")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--part-mib", type=int, default=128)
     options = parser.parse_args()
+    archive = ARCHIVES[options.source]
     part_bytes = options.part_mib * MIB
     if (not 1 <= options.workers <= 16 or not 5 <= options.part_mib <= 512
-            or options.workers * options.part_mib > 2048 or math.ceil(ARCHIVE_BYTES / part_bytes) > 10_000):
+            or options.workers * options.part_mib > 2048 or math.ceil(archive.size / part_bytes) > 10_000):
         parser.error("Choose parts up to 512 MiB, at most 10,000 parts, and 1–16 workers within a 2 GiB window.")
 
     try:
         client, client_error = make_client(options.workers)
-        transfer(client, client_error, part_bytes, options.workers)
+        transfer(client, client_error, archive, part_bytes, options.workers)
     except (TransferError, ReleaseError) as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -407,7 +436,7 @@ def main():
         print(f"R2 archive transfer failed ({type(error).__name__}{detail}).", file=sys.stderr)
         return 1
 
-    print(f"Verified {ARCHIVE_BYTES:,} bytes in R2 at {BUCKET}/{KEY}.", flush=True)
+    print(f"Verified {archive.size:,} bytes in R2 at {BUCKET}/{archive.key}.", flush=True)
     return 0
 
 

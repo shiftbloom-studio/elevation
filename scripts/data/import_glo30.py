@@ -24,7 +24,7 @@ import numpy as np
 import rasterio
 
 from r2_release import MANIFEST_MAX_BYTES, ReleaseError, r2_credentials
-from transfer_glo30_archive import ARCHIVE_BYTES, ARCHIVE_MD5, BUCKET, INDEX_KEY, KEY as ARCHIVE_KEY
+from transfer_glo30_archive import BUCKET, GLO30
 
 
 RELEASE = "glo30-mapterhorn-v1"
@@ -76,7 +76,7 @@ def catalog_degree(key, size, prefix, offset=None):
 
 
 def read_archive_index(destination):
-    result = destination.get_object(Bucket=BUCKET, Key=INDEX_KEY)
+    result = destination.get_object(Bucket=BUCKET, Key=GLO30.index_key)
     with closing(result["Body"]) as body:
         if not 1 <= result["ContentLength"] <= INDEX_MAX_BYTES:
             raise ReleaseError("The Mapterhorn archive index has an invalid size.")
@@ -90,7 +90,7 @@ def read_archive_index(destination):
             raise ReleaseError("The Mapterhorn archive index contains an invalid entry.")
         key, offset, size = row
         degree = catalog_degree(key, size, "files/", offset)
-        if type(offset) is not int or offset < end or offset % 512 or offset + size > ARCHIVE_BYTES:
+        if type(offset) is not int or offset < end or offset % 512 or offset + size > GLO30.size:
             raise ReleaseError(f"Invalid TIFF offset in the Mapterhorn archive for {key}.")
         end = offset + size
         degrees.append(degree)
@@ -127,11 +127,11 @@ def download_degree(source, destination, degree, path):
                 response = source.get_object(Bucket=SOURCE_BUCKET, Key=degree.key)
             else:
                 interval = f"{degree.offset}-{degree.offset + degree.size - 1}"
-                response = destination.get_object(Bucket=BUCKET, Key=ARCHIVE_KEY, Range=f"bytes={interval}")
+                response = destination.get_object(Bucket=BUCKET, Key=GLO30.key, Range=f"bytes={interval}")
             with closing(response["Body"]) as body, path.open("wb") as target:
                 if response["ContentLength"] != degree.size:
                     raise ReleaseError(f"The source size changed for {degree.key}.")
-                if degree.offset is not None and response.get("ContentRange") != f"bytes {interval}/{ARCHIVE_BYTES}":
+                if degree.offset is not None and response.get("ContentRange") != f"bytes {interval}/{GLO30.size}":
                     raise ReleaseError(f"R2 returned an incorrect archive range for {degree.key}.")
                 shutil.copyfileobj(body, target, length=1024 * 1024)
             if path.stat().st_size != degree.size:
@@ -267,7 +267,7 @@ def expected_manifest(client, degrees):
     return {
         "schema": 1, "dataset": "glo30", "release": RELEASE, "scope": "global",
         "verticalDatum": "EPSG:3855", "coverage": base64.b64encode(coverage).decode("ascii"),
-        "sourceArchiveMd5": ARCHIVE_MD5, "polarCatalogSha256": POLAR_CATALOG_SHA256,
+        "sourceArchiveMd5": GLO30.md5, "polarCatalogSha256": POLAR_CATALOG_SHA256,
         "tileCount": count, "packedBytes": size,
     }
 
