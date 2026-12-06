@@ -26,6 +26,7 @@ export interface DatasetMetadata {
   verticalDatum: string;
   scope: 'global' | 'national' | 'sample';
   attribution: string;
+  sources?: { id: string; producer: string; attribution: string; verticalDatum: string }[];
 }
 
 interface Manifest {
@@ -45,6 +46,7 @@ interface Cell {
 
 export interface TerrainStorage {
   readManifest(release: string): Promise<unknown>;
+  readIndex(key: string): Promise<unknown>;
   readTile(key: string, range?: TileRange): Promise<DataView>;
   readHeader(key: string, length: number): Promise<{ header: DataView; size: number }>;
 }
@@ -56,18 +58,25 @@ export interface TileRange {
 
 export interface TerrainSource {
   readonly resolution: number;
-  metadata(storage: TerrainStorage): Promise<DatasetMetadata>;
+  metadata(storage: TerrainStorage): Promise<DatasetMetadata | null>;
   sample(locations: Location[], storage: TerrainStorage): Promise<{
     dataset: DatasetMetadata;
     elevations: (number | null)[];
     verticalDatums?: (string | undefined)[];
+    provenance?: (TerrainProvenance | undefined)[];
   }>;
+}
+
+export interface TerrainProvenance {
+  sourceId: string;
+  horizontalCrs: string;
 }
 
 export interface TerrainSample {
   dataset: DatasetMetadata;
   elevation: number;
   verticalDatum: string;
+  provenance?: TerrainProvenance;
 }
 
 export class TerrainCatalog {
@@ -78,7 +87,8 @@ export class TerrainCatalog {
   }
 
   async metadata(storage: TerrainStorage): Promise<DatasetMetadata[]> {
-    return Promise.all(this.sources.map((source) => source.metadata(storage)));
+    const datasets = await Promise.all(this.sources.map((source) => source.metadata(storage)));
+    return datasets.filter((dataset) => dataset !== null);
   }
 
   async sample(locations: Location[], storage: TerrainStorage): Promise<(TerrainSample | null)[]> {
@@ -86,11 +96,11 @@ export class TerrainCatalog {
     let remaining = locations.map((_, index) => index);
     for (const source of this.sources) {
       if (!remaining.length) break;
-      const { dataset, elevations, verticalDatums } = await source.sample(remaining.map((index) => locations[index]), storage);
+      const { dataset, elevations, verticalDatums, provenance } = await source.sample(remaining.map((index) => locations[index]), storage);
       remaining = remaining.filter((index, offset) => {
         const elevation = elevations[offset];
         if (elevation === null) return true;
-        results[index] = { dataset, elevation, verticalDatum: verticalDatums?.[offset] ?? dataset.verticalDatum };
+        results[index] = { dataset, elevation, verticalDatum: verticalDatums?.[offset] ?? dataset.verticalDatum, provenance: provenance?.[offset] };
         return false;
       });
     }
@@ -154,6 +164,11 @@ function hasTile(manifest: Manifest, cell: Cell): boolean {
 
 export class TerrainTileCache {
   private readonly tiles = new Map<string, DataView>();
+  private readonly capacity: number;
+
+  constructor(capacity = cacheTiles) {
+    this.capacity = capacity;
+  }
 
   async get(key: string, storage: TerrainStorage, range?: TileRange): Promise<DataView> {
     const cacheKey = range ? `${key}/${range.offset}-${range.length}` : key;
@@ -161,7 +176,7 @@ export class TerrainTileCache {
     if (tile.byteLength !== TILE_BYTES) throw new Error('Unexpected terrain tile length');
     this.tiles.delete(cacheKey);
     this.tiles.set(cacheKey, tile);
-    if (this.tiles.size > cacheTiles) {
+    if (this.tiles.size > this.capacity) {
       const oldest = this.tiles.keys().next().value;
       if (oldest !== undefined) this.tiles.delete(oldest);
     }

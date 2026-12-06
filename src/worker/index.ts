@@ -1,3 +1,4 @@
+import { GermanTerrain } from '../core/german-terrain.ts';
 import { PackedDegreeDataset } from '../core/packed-degrees.ts';
 import { TerrainCatalog, TerrainDataset } from '../core/terrain.ts';
 import { handleApi } from './api.ts';
@@ -9,10 +10,11 @@ interface Env {
   DATASET_RELEASE: string;
   GLOBAL_DATASET_RELEASE?: string;
   US_DATASET_RELEASE?: string;
+  DE_DATASET_RELEASE?: string;
   API_RATE: RateLimit;
 }
 
-let terrain: { release: string; globalRelease?: string; usRelease?: string; catalog: TerrainCatalog } | undefined;
+let terrain: { release: string; globalRelease?: string; usRelease?: string; deRelease?: string; catalog: TerrainCatalog } | undefined;
 
 function requesterKey(request: Request): string {
   const ip = request.headers.get('CF-Connecting-IP') ?? '';
@@ -62,14 +64,18 @@ export default {
     const key = requesterKey(request);
     return handleApi(request, {
       catalog: () => {
-        const { DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease } = env;
-        if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease || terrain.usRelease !== usRelease) {
+        const {
+          DATASET_RELEASE: release, GLOBAL_DATASET_RELEASE: globalRelease, US_DATASET_RELEASE: usRelease, DE_DATASET_RELEASE: deRelease,
+        } = env;
+        if (!terrain || terrain.release !== release || terrain.globalRelease !== globalRelease ||
+            terrain.usRelease !== usRelease || terrain.deRelease !== deRelease) {
           const sources = [
             new TerrainDataset(release),
+            ...(deRelease ? new GermanTerrain(deRelease).sources() : []),
             ...(usRelease ? [new PackedDegreeDataset('usgs3dep13', usRelease)] : []),
             ...(globalRelease ? [new PackedDegreeDataset('glo30', globalRelease)] : []),
           ];
-          terrain = { release, globalRelease, usRelease, catalog: new TerrainCatalog(sources) };
+          terrain = { release, globalRelease, usRelease, deRelease, catalog: new TerrainCatalog(sources) };
         }
         return terrain.catalog;
       },

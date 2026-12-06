@@ -21,10 +21,18 @@ export class R2TerrainStorage implements TerrainStorage {
   }
 
   async readManifest(release: string): Promise<unknown> {
-    const object = await this.bucket.get(`${release}/manifest.json`);
+    return this.readJson(`${release}/manifest.json`);
+  }
+
+  async readIndex(key: string): Promise<unknown> {
+    return this.readJson(key);
+  }
+
+  private async readJson(key: string): Promise<unknown> {
+    const object = await this.bucket.get(key);
     if (!object || object.size > MANIFEST_MAX_BYTES) {
       await object?.body.cancel();
-      throw new Error('Terrain manifest unavailable');
+      throw new Error('Terrain manifest or index unavailable');
     }
     const bytes = await readBytes(object.body, MANIFEST_MAX_BYTES);
     return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));

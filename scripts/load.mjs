@@ -134,7 +134,7 @@ async function probe(options, mode, locations) {
     for (const [index, result] of results.entries()) {
       const { latitude, longitude } = locations[index];
       if (result?.error?.code === 'NO_DATA') return 'uncovered_point';
-      const sourceResolution = { at1: 1, usgs3dep13: 10, glo30: 30 }[result?.dataset];
+      const sourceResolution = { at1: 1, 'de-dgm1': 1, 'de-dgm025': 0.25, usgs3dep13: 10, glo30: 30 }[result?.dataset];
       if (result?.latitude !== latitude || result?.longitude !== longitude ||
           !Number.isFinite(result.elevation) || result.unit !== 'm' || typeof sourceResolution !== 'number' ||
           result.resolution !== sourceResolution || typeof result.release !== 'string' || typeof result.verticalDatum !== 'string') {

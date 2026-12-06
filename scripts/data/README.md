@@ -61,3 +61,15 @@ Select `import-global` in **Deploy Elevation**. A cloud runner streams the archi
 Run **Deploy Elevation** with `import-us` to verify the archive, build the degrees and publish the manifest in R2. Run it with `us` to activate the verified release alongside Austria and GLO-30. `archive-us` transfers and verifies the original archive on its own. Jobs resume from previously verified R2 objects.
 
 The importer trims the overlapping six-pixel margins to each degree's native 10,800 × 10,800 core and preserves Float32 heights. Lookup treats WGS 84 input as NAD83 on this nominal 10 m grid. The object format matches GLO-30 with one addition. At byte offset 44, the `uint32` holds vertical EPSG code `5703` for the contiguous USA and zero when the vertical reference is unspecified. The Worker uses the source affine transform and reads values by byte range.
+
+## German DGM data import
+
+`de-mapterhorn-v1` uses the 16 German 1 m terrain archives from Mapterhorn and its 25 cm Baden-Württemberg terrain archive. The pinned source catalogue records archive sizes, published checksums, attribution, and the original horizontal and vertical references. The archives contain 376,794 GeoTIFFs. [Mapterhorn source catalogue](https://mapterhorn.com/attribution/)
+
+Run **Deploy Elevation** with `import-de` to transfer the original archives to private R2, verify their checksums, and publish the packed rasters and geographic search index. Use `archive-de` for the original archive transfer alone. Select `de` after publication to activate the German release with the active overlays. Shard retries reuse previously validated objects.
+
+The importer preserves the native UTM grid and Float32 source heights. It uses each GeoTIFF's NoData mask. The Worker tries 25 cm cells in Baden-Württemberg, then valid 1 m cells, and uses the coarser active raster when regional coverage runs out.
+
+- `<release>/manifest.json` records state sources and search coverage. The index has 110 longitude columns starting at 5°E and 90 latitude rows starting at 47°N, both at 0.1° intervals. Each LSB-first coverage bit corresponds to `row * 110 + column`.
+- `<release>/index/<row>/<column>.json` lists intersecting GeoTIFFs with their geographic envelopes and native dimensions. The Worker projects the location into each candidate's native CRS and checks the actual affine bounds.
+- `<release>/rasters/<state-source>/<tar-ordinal>.g30` stores the native tiles using the same fixed header and block offset table as GLO-30. The magic is `G30D` and the final fixed header value is the horizontal EPSG code. Each gzip block holds four byte planes of 65,536 bytes in little-endian Float32 byte order. This encoding preserves the Float32 bits and reduces storage.

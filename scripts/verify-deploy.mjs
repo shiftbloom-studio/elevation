@@ -6,13 +6,18 @@ import { promisify } from 'node:util';
 
 const {
   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DATASET_SCOPE, DATASET_RELEASE,
-  GLOBAL_DATASET_RELEASE, GLOBAL_RELEASE, US_DATASET_RELEASE, US_RELEASE, ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
+  GLOBAL_DATASET_RELEASE, GLOBAL_RELEASE, US_DATASET_RELEASE, US_RELEASE, DE_DATASET_RELEASE, DE_RELEASE,
+  ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
 } = process.env;
 const command = promisify(execFile);
 const austrianDataset = { dataset: 'at1', release: DATASET_RELEASE, resolution: 1, verticalDatum: 'EPSG:9274' };
 const usDataset = { dataset: 'usgs3dep13', release: US_DATASET_RELEASE, resolution: 10 };
 const globalDataset = { dataset: 'glo30', release: GLOBAL_DATASET_RELEASE, resolution: 30, verticalDatum: 'EPSG:3855' };
-const releaseBindings = { DATASET_RELEASE, GLOBAL_DATASET_RELEASE, US_DATASET_RELEASE };
+const germanDatasets = [
+  { dataset: 'de-dgm025', release: DE_DATASET_RELEASE, resolution: 0.25 },
+  { dataset: 'de-dgm1', release: DE_DATASET_RELEASE, resolution: 1 },
+];
+const releaseBindings = { DATASET_RELEASE, GLOBAL_DATASET_RELEASE, US_DATASET_RELEASE, DE_DATASET_RELEASE };
 
 async function cloudflare(path) {
   assert.match(CLOUDFLARE_ACCOUNT_ID ?? '', /^[\da-f]{32}$/, 'Missing Cloudflare account credentials.');
@@ -37,15 +42,17 @@ async function activeReleases() {
 async function selectReleases(operation) {
   if (operation === 'sample') return;
   const active = await activeReleases();
-  const global = operation === 'global' || operation === 'us' ? GLOBAL_RELEASE : active.get('GLOBAL_DATASET_RELEASE');
-  const us = operation === 'us' ? US_RELEASE : active.get('US_DATASET_RELEASE');
-  if (global !== undefined) {
-    assert.equal(global, GLOBAL_RELEASE, 'Unexpected global release. Verify it before deploying.');
-    await appendFile(GITHUB_ENV, `GLOBAL_DATASET_RELEASE=${global}\n`);
-  }
-  if (us !== undefined) {
-    assert.equal(us, US_RELEASE, 'Unexpected US release. Verify it before deploying.');
-    await appendFile(GITHUB_ENV, `US_DATASET_RELEASE=${us}\n`);
+  const overlays = [
+    { binding: 'GLOBAL_DATASET_RELEASE', release: GLOBAL_RELEASE, activate: operation === 'global' || operation === 'us' },
+    { binding: 'US_DATASET_RELEASE', release: US_RELEASE, activate: operation === 'us' },
+    { binding: 'DE_DATASET_RELEASE', release: DE_RELEASE, activate: operation === 'de' },
+  ];
+  for (const { binding, release, activate } of overlays) {
+    if (activate) assert.ok(release, `Missing release for ${binding}.`);
+    const selected = activate ? release : active.get(binding);
+    if (selected === undefined) continue;
+    assert.equal(selected, release, `Unexpected ${binding}. Verify its release before deploying.`);
+    await appendFile(GITHUB_ENV, `${binding}=${selected}\n`);
   }
 }
 
@@ -54,13 +61,27 @@ function verifyDataset(actual, expected) {
 }
 
 function verifyMetadata(metadata) {
-  const expected = [{ ...austrianDataset, scope: DATASET_SCOPE }];
+  const austria = { ...austrianDataset, scope: DATASET_SCOPE };
+  const expected = [austria];
+  if (DE_DATASET_RELEASE) {
+    const [fine, national] = germanDatasets.map((dataset) => ({
+      ...dataset, scope: 'national', verticalDatum: 'source-defined',
+    }));
+    expected.unshift(fine);
+    expected.push(national);
+  }
   if (US_DATASET_RELEASE) expected.push({ ...usDataset, scope: 'national' });
   if (GLOBAL_DATASET_RELEASE) expected.push({ ...globalDataset, scope: 'global' });
   assert.equal(metadata.datasets.length, expected.length);
-  assert.deepEqual(metadata.dataset, metadata.datasets[0]);
+  assert.deepEqual(metadata.dataset, metadata.datasets.find(({ id }) => id === austrianDataset.dataset));
   for (const [index, { dataset: id, ...properties }] of expected.entries()) {
     verifyDataset(metadata.datasets[index], { id, ...properties });
+  }
+  if (DE_DATASET_RELEASE) {
+    for (const { dataset, resolution } of germanDatasets) {
+      const { sources } = metadata.datasets.find(({ id }) => id === dataset);
+      assert.equal(sources.length, resolution === 0.25 ? 1 : 16, `Unexpected German source count for ${dataset}.`);
+    }
   }
 }
 
@@ -69,12 +90,29 @@ function checkElevation(result, expected, tolerance) {
     `Unexpected elevation at ${result.latitude}, ${result.longitude}. Got ${result.elevation}, expected ${expected} ± ${tolerance} m.`);
 }
 
+function verifyGermanLookup(result, {
+  name, location, sourceId, horizontalCrs, elevation, tolerance = 0.02, resolution = 1, verticalDatum = 'EPSG:7837',
+}) {
+  const dataset = germanDatasets.find((candidate) => candidate.resolution === resolution);
+  verifyDataset(result, { ...dataset, ...location, unit: 'm', sourceId, horizontalCrs, verticalDatum });
+  checkElevation(result, elevation, tolerance);
+  console.log(`Verified ${name} at ${result.elevation} m (${result.sourceId}, ${result.resolution} m grid, ${result.verticalDatum}).`);
+}
+
 async function verifyLookups(request) {
   const vienna = { latitude: 48.2082, longitude: 16.3738 };
   const berlin = { latitude: 52.52, longitude: 13.405 };
   const munich = { latitude: 48.1351, longitude: 11.582 };
   const antarctica = { latitude: -89.5, longitude: -177.5 };
   const ocean = { latitude: 0.1, longitude: -140.1 };
+  const germanChecks = DE_DATASET_RELEASE ? [
+    // Sample centres from exact byte ranges of the original Mapterhorn TIFFs.
+    { name: 'Berlin DGM1 archive sample', location: { latitude: 52.4541981388, longitude: 13.2487422553 }, sourceId: 'deberlin', horizontalCrs: 'EPSG:25833', elevation: 45.67 },
+    { name: 'Hamburg DGM1 archive sample', location: { latitude: 53.6304061027, longitude: 10.1341799345 }, sourceId: 'dehamburg', horizontalCrs: 'EPSG:25832', elevation: 34.65 },
+    { name: 'Baden-Württemberg DGM025 archive sample', location: { latitude: 48.6129677864, longitude: 9.3730980622 }, sourceId: 'debw025', horizontalCrs: 'EPSG:25832', elevation: 298.56, resolution: 0.25 },
+    { name: 'Baden-Württemberg DGM1 beyond DGM025 coverage', location: { latitude: 48.046594936, longitude: 9.207974716 }, sourceId: 'debw', horizontalCrs: 'EPSG:25832', elevation: 632.88, tolerance: 0.2 },
+    { name: 'Schleswig-Holstein DGM1 archive sample', location: { latitude: 54.815395055, longitude: 8.260838103 }, sourceId: 'desh', horizontalCrs: 'EPSG:25832', elevation: -0.25, verticalDatum: 'EPSG:5783' },
+  ] : [];
   const usFallbackChecks = US_DATASET_RELEASE && GLOBAL_DATASET_RELEASE ? [
     // The 3DEP sheet has a NoData cell here. The Copernicus sheet records sea level.
     { name: 'waters off St. Lawrence Island', location: { latitude: 63.84, longitude: -171.99 }, elevation: 0 },
@@ -98,6 +136,8 @@ async function verifyLookups(request) {
   batchLocations.push(...usChecks.map(({ location }) => location));
   const firstUsFallback = batchLocations.length;
   batchLocations.push(...usFallbackChecks.map(({ location }) => location));
+  const firstGermany = batchLocations.length;
+  batchLocations.push(...germanChecks.map(({ location }) => location));
   const batchResponse = await request('/api/elevation', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locations: batchLocations }),
   });
@@ -117,17 +157,29 @@ async function verifyLookups(request) {
     checkElevation(result, elevation, 0.02);
     console.log(`Verified global fallback for ${name} at ${result.elevation} m.`);
   }
+  for (const [index, check] of germanChecks.entries()) verifyGermanLookup(results[firstGermany + index], check);
+  if (DE_DATASET_RELEASE) {
+    verifyGermanLookup(results[0], {
+      name: 'Berlin centre', location: berlin, sourceId: 'deberlin', horizontalCrs: 'EPSG:25833', elevation: 35.55, tolerance: 1,
+    });
+  }
   if (!GLOBAL_DATASET_RELEASE) {
-    assert.equal(results[0].error?.code, 'NO_DATA');
+    if (!DE_DATASET_RELEASE) assert.equal(results[0].error?.code, 'NO_DATA');
     return;
   }
-  verifyDataset(results[0], { ...globalDataset, ...berlin, unit: 'm' });
-  checkElevation(results[0], 38.72, 0.02);
   assert.equal(results[2].error?.code, 'NO_DATA');
   verifyDataset(results[3], { ...globalDataset, ...antarctica, unit: 'm' });
   checkElevation(results[3], 2895.53, 0.02);
-  verifyDataset(results[4], { ...globalDataset, ...munich, unit: 'm' });
-  checkElevation(results[4], 515.87, 0.02);
+  if (DE_DATASET_RELEASE) {
+    verifyGermanLookup(results[4], {
+      name: 'Munich centre', location: munich, sourceId: 'debayern', horizontalCrs: 'EPSG:25832', elevation: 513.52, tolerance: 1,
+    });
+  } else {
+    verifyDataset(results[0], { ...globalDataset, ...berlin, unit: 'm' });
+    checkElevation(results[0], 38.72, 0.02);
+    verifyDataset(results[4], { ...globalDataset, ...munich, unit: 'm' });
+    checkElevation(results[4], 515.87, 0.02);
+  }
 }
 
 async function rclone(...args) {
@@ -195,7 +247,8 @@ async function verifyDeployment() {
       const metadata = await response.json();
       if (metadata.dataset?.release === DATASET_RELEASE &&
           metadata.datasets?.find(({ id }) => id === 'glo30')?.release === GLOBAL_DATASET_RELEASE &&
-          metadata.datasets?.find(({ id }) => id === 'usgs3dep13')?.release === US_DATASET_RELEASE) {
+          metadata.datasets?.find(({ id }) => id === 'usgs3dep13')?.release === US_DATASET_RELEASE &&
+          metadata.datasets?.find(({ id }) => id === 'de-dgm1')?.release === DE_DATASET_RELEASE) {
         verifyMetadata(metadata);
         await verifyLookups(request);
         console.log(`Verified the public API on ${ELEVATION_ORIGIN}.`);

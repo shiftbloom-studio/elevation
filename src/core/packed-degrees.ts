@@ -1,11 +1,12 @@
 import {
-  forEachTile, isRecord, readCell, RELEASE_PATTERN, TerrainTileCache, TILE_MAX_COMPRESSED_BYTES, TILE_SIZE,
+  forEachTile, isRecord, readCell, RELEASE_PATTERN, TerrainTileCache, TILE_SIZE,
 } from './terrain.ts';
+import { readPackedHeader } from './packed-raster.ts';
+import type { PackedRasterHeader } from './packed-raster.ts';
 import type { DatasetMetadata, Location, TerrainSource, TerrainStorage, TileRange } from './terrain.ts';
 
 const longitudeDegrees = 360;
 const coverageBytes = longitudeDegrees * 180 / 8;
-const fixedHeaderBytes = 48;
 const headerCacheSize = 256;
 const coordinateTolerance = 1e-7;
 const usgsEdgeTolerance = 1e-6;
@@ -45,15 +46,7 @@ interface Degree {
   longitudeEdge?: 'shared-post' | 'within-cell';
 }
 
-interface DegreeHeader {
-  width: number;
-  height: number;
-  originWest: number;
-  originNorth: number;
-  xStep: number;
-  yStep: number;
-  columns: number;
-  offsets: Uint32Array;
+interface DegreeHeader extends PackedRasterHeader {
   verticalDatum?: string;
 }
 
@@ -70,23 +63,12 @@ interface BlockGroup {
 }
 
 function parseHeader(header: DataView, size: number, degree: Degree, options: PackedDatasetOptions): DegreeHeader {
-  if (header.byteLength < fixedHeaderBytes || header.getUint32(0) !== 0x47333041) {
-    throw new Error('Invalid packed raster header');
-  }
-  const width = header.getUint16(4, true);
-  const height = header.getUint16(6, true);
-  const originWest = header.getFloat64(8, true);
-  const originNorth = header.getFloat64(16, true);
-  const xStep = header.getFloat64(24, true);
-  const yStep = header.getFloat64(32, true);
-  const verticalDatumCode = header.getUint32(44, true);
+  const raster = readPackedHeader(header, size, options.maxDimension);
+  const { width, height, originWest, originNorth, xStep, yStep, referenceCode: verticalDatumCode } = raster;
   const area = options.grid === 'area';
   const horizontalTolerance = area ? usgsEdgeTolerance : xStep / 2 + coordinateTolerance;
   const verticalTolerance = area ? usgsEdgeTolerance : yStep / 2 + coordinateTolerance;
-  if (width < 1 || width > options.maxDimension || height < 1 || height > options.maxDimension ||
-      (area ? width !== options.maxDimension || height !== options.maxDimension || verticalDatumCode > 99_999_999
-        : verticalDatumCode !== 0) ||
-      ![originWest, originNorth, xStep, yStep].every(Number.isFinite) || xStep <= 0 || yStep <= 0 ||
+  if ((area ? width !== options.maxDimension || height !== options.maxDimension : verticalDatumCode !== 0) ||
       Math.abs(originWest - degree.west) > horizontalTolerance ||
       Math.abs(originWest + width * xStep - degree.west - 1) > horizontalTolerance ||
       Math.abs(originNorth - degree.south - 1) > verticalTolerance ||
@@ -94,25 +76,8 @@ function parseHeader(header: DataView, size: number, degree: Degree, options: Pa
     throw new Error('Invalid packed raster grid');
   }
 
-  const columns = Math.ceil(width / TILE_SIZE);
-  const rows = Math.ceil(height / TILE_SIZE);
-  const offsets = new Uint32Array(rows * columns + 1);
-  const headerBytes = fixedHeaderBytes + offsets.byteLength;
-  if (header.getUint32(40, true) !== headerBytes || header.byteLength < headerBytes) {
-    throw new Error('Invalid packed raster block index length');
-  }
-  for (let index = 0; index < offsets.length; index++) {
-    offsets[index] = header.getUint32(fixedHeaderBytes + index * 4, true);
-    const previous = index === 0 ? headerBytes : offsets[index - 1];
-    if (offsets[index] < previous || offsets[index] - previous > TILE_MAX_COMPRESSED_BYTES) {
-      throw new Error('Invalid packed raster block range');
-    }
-  }
-  if (offsets[0] !== headerBytes || offsets[offsets.length - 1] !== size) {
-    throw new Error('Invalid packed raster object length');
-  }
   return {
-    width, height, originWest, originNorth, xStep, yStep, columns, offsets,
+    ...raster,
     verticalDatum: verticalDatumCode ? `EPSG:${verticalDatumCode}` : undefined,
   };
 }
