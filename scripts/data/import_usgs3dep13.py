@@ -36,6 +36,8 @@ ALASKA_PREFIX = "StagedProducts/Elevation/13/TIFF/current/"
 INDEX_MAX_BYTES = 500_000
 CORE_SIZE = 10_800
 OVERLAP = 6
+EDGE_TOLERANCE = 1e-6
+STEP_TOLERANCE = 1e-10
 MAX_DEGREE_BYTES = max_degree_bytes(CORE_SIZE, CORE_SIZE)
 NAVD88 = 5703
 
@@ -125,20 +127,22 @@ def pack_degree(source_path, output_path, degree):
         if (
             raster.driver != "GTiff" or raster.count != 1 or raster.dtypes != ("float32",)
             or raster.crs is None or raster.crs.to_epsg() != 4269
-            or raster.tags().get("AREA_OR_POINT") != "Area" or transform.b != 0 or transform.d != 0
+            or raster.tags().get("AREA_OR_POINT") not in ("Area", "Point") or transform.b != 0 or transform.d != 0
             or raster.height != CORE_SIZE + 2 * OVERLAP
             or raster.width not in (CORE_SIZE + OVERLAP, CORE_SIZE + 2 * OVERLAP)
             or (raster.width == CORE_SIZE + OVERLAP and degree.west != 179)
-            or not math.isclose(transform.a, 1 / CORE_SIZE, abs_tol=1e-12)
-            or not math.isclose(-transform.e, 1 / CORE_SIZE, abs_tol=1e-12)
+            or not math.isclose(transform.a, 1 / CORE_SIZE, abs_tol=STEP_TOLERANCE)
+            or not math.isclose(-transform.e, 1 / CORE_SIZE, abs_tol=STEP_TOLERANCE)
             or raster.scales != (1.0,) or raster.offsets != (0.0,)
             or raster.nodata != -999999
-            or not math.isclose(transform.c, degree.west, rel_tol=0, abs_tol=1e-7)
-            or not math.isclose(transform.f, degree.south + 1, rel_tol=0, abs_tol=1e-7)
+            or not math.isclose(transform.c, degree.west, rel_tol=0, abs_tol=EDGE_TOLERANCE)
+            or not math.isclose(transform.f, degree.south + 1, rel_tol=0, abs_tol=EDGE_TOLERANCE)
+            or not math.isclose(transform.c + transform.a * CORE_SIZE, degree.west + 1, rel_tol=0, abs_tol=EDGE_TOLERANCE)
+            or not math.isclose(transform.f + transform.e * CORE_SIZE, degree.south, rel_tol=0, abs_tol=EDGE_TOLERANCE)
         ):
             raise ReleaseError(f"Unexpected native USGS grid for {degree.key}.")
 
-        # USGS documents NAVD88 for CONUS. Its archive omits vertical CRS tags.
+        # GDAL exposes pixel edges for both GeoTIFF registrations. USGS documents NAVD88 for CONUS.
         navd88 = 23 <= degree.south < 50 and -126 <= degree.west < -65
         pack_blocks(raster, window, output_path, vertical_epsg=NAVD88 if navd88 else 0)
 

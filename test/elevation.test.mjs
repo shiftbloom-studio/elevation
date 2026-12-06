@@ -106,12 +106,14 @@ test('rejects invalid coordinates, malformed batches, and oversized payloads bef
   assert.deepEqual(reads, []);
 });
 
-function packDegree(west, south, samples, { intervals = 300, inclusive = true, area = false, verticalDatum = 0 } = {}) {
+function packDegree(west, south, samples, {
+  intervals = 300, inclusive = true, area = false, verticalDatum = 0,
+  step = 1 / intervals, westShift = 0, northShift = 0,
+} = {}) {
   const dimension = intervals + Number(!area && inclusive);
   const blockColumns = Math.ceil(dimension / 256);
   const blockCount = blockColumns * blockColumns;
   const header = Buffer.alloc(48 + (blockCount + 1) * 4);
-  const step = 1 / intervals;
   const blocks = new Map();
   for (const [x, y, elevation] of samples) {
     const index = Math.floor(y / 256) * blockColumns + Math.floor(x / 256);
@@ -124,8 +126,8 @@ function packDegree(west, south, samples, { intervals = 300, inclusive = true, a
   header.writeUInt16LE(dimension, 4);
   header.writeUInt16LE(dimension, 6);
   const originOffset = area ? 0 : step / 2;
-  header.writeDoubleLE(west - originOffset, 8);
-  header.writeDoubleLE(south + 1 + originOffset, 16);
+  header.writeDoubleLE(west - originOffset + westShift, 8);
+  header.writeDoubleLE(south + 1 + originOffset + northShift, 16);
   header.writeDoubleLE(step, 24);
   header.writeDoubleLE(step, 32);
   header.writeUInt32LE(header.length, 40);
@@ -347,4 +349,21 @@ test('prefers the 3DEP east and south degree and checks touching degrees at miss
   ]));
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).results.map(({ elevation }) => elevation), [60, 70, 20, 30, 30]);
+});
+
+test('preserves the rounded native affine transform of USGS degree n49w115', async () => {
+  const usRelease = 'usgs3dep13-native-grid-fixture';
+  const { request } = workerFixture('glo30-native-grid-fixture', [], {
+    release: usRelease,
+    degrees: [[-115, 48, packDegree(-115, 48, [[5400, 5400, 934.25]], {
+      intervals: 10800, area: true, verticalDatum: 5703,
+      step: 0.0000925926, westShift: -0.000000226978, northShift: 0.000000052669,
+    })]],
+  });
+  const response = await request(get('/api/elevation?lat=48.5&lon=-114.5'));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    latitude: 48.5, longitude: -114.5, elevation: 934.25, unit: 'm',
+    resolution: 10, dataset: 'usgs3dep13', release: usRelease, verticalDatum: 'EPSG:5703',
+  });
 });
