@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const regionalBinding = 'MAPTERHORN_DATASET_RELEASE';
+const ahn5StageBranch = 'codex/import-r2-nlahn5lowresfilled';
 const retainedBindings = [
   'DATASET_RELEASE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE',
   'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE',
@@ -71,7 +72,12 @@ async function prepare() {
   const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
   if (WORKERS_CI !== '1') return;
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
-  if (WORKERS_CI_BRANCH !== 'main') return;
+  const stageAhn5 = process.argv[2] === '--stage-ahn5';
+  if (stageAhn5) {
+    assert.equal(WORKERS_CI_BRANCH, ahn5StageBranch, 'AHN5 staging requires its dedicated preview branch.');
+  } else if (WORKERS_CI_BRANCH !== 'main') {
+    return;
+  }
 
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
   const plan = JSON.parse(await readFile('scripts/data/workers-regional-release.json', 'utf8'));
@@ -82,15 +88,16 @@ async function prepare() {
     'The deployment must bind the GLO-30 fallback.');
   assert.ok(/^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$/.test(plan.previousRelease), 'Missing previous regional release.');
   assert.ok(/^[a-f0-9-]{36}$/.test(plan.previousVersion), 'Missing verified prior Worker version.');
-  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan);
+  const activeRelease = stageAhn5 ? undefined : await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan);
 
   const systemEnv = Object.fromEntries([
     'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+    'PIP_CERT', 'REQUESTS_CA_BUNDLE',
   ].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
   const r2Env = {
     ...systemEnv,
     CF_ACCOUNT_ID: account,
-    R2_BUCKET_EDIT_API_KEY: R2_BUCKET_EDIT_API_KEY ?? CLOUDFLARE_API_TOKEN,
+    R2_BUCKET_EDIT_API_KEY: stageAhn5 ? CLOUDFLARE_API_TOKEN : (R2_BUCKET_EDIT_API_KEY ?? CLOUDFLARE_API_TOKEN),
   };
   const venv = await mkdtemp(join(tmpdir(), 'elevation-workers-builds-'));
   const python = join(venv, 'bin', 'python');
@@ -98,6 +105,12 @@ async function prepare() {
     execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit' });
     execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
       '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit' });
+    if (stageAhn5) {
+      execFileSync(python, ['scripts/data/prepare_workers_rollout.py', '--stage-source', 'nlahn5lowresfilled'], {
+        env: { ...r2Env, WORKERS_CI, WORKERS_CI_BRANCH, PYTHONUNBUFFERED: '1' }, stdio: 'inherit',
+      });
+      return;
+    }
     execFileSync(python, ['scripts/data/import_glo30.py', 'verify'], { env: r2Env, stdio: 'inherit' });
     execFileSync(python, ['scripts/data/prepare_workers_rollout.py', '--previous-release', activeRelease],
       { env: r2Env, stdio: 'inherit' });

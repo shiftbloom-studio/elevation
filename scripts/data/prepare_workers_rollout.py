@@ -20,6 +20,8 @@ from transfer_glo30_archive import TransferError, regional_archive, verify_index
 
 
 ROOT = Path(__file__).resolve().parents[2]
+AHN5_SOURCE = "nlahn5lowresfilled"
+AHN5_STAGE_BRANCH = "codex/import-r2-nlahn5lowresfilled"
 
 
 def import_staged_source(client, entry):
@@ -33,6 +35,17 @@ def import_staged_source(client, entry):
     shards = shard_count(entry)
     for shard in range(shards):
         import_shard(client, entry, shard, shards)
+
+
+def stage_source(source):
+    if os.environ.get("WORKERS_CI") != "1" or os.environ.get("WORKERS_CI_BRANCH") != AHN5_STAGE_BRANCH:
+        raise ReleaseError("AHN5 staging must run in Workers Builds on its dedicated preview branch.")
+    entries = load_regional_sources()
+    (source,) = selected_sources(source, entries)
+    client = r2_client(Session())
+    entry = entries[source]
+    import_staged_source(client, entry)
+    index_source(client, entry)
 
 
 def prepare(previous_release):
@@ -87,10 +100,15 @@ def prepare(previous_release):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--previous-release", required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--previous-release")
+    action.add_argument("--stage-source", choices=(AHN5_SOURCE,))
     args = parser.parse_args()
     try:
-        prepare(args.previous_release)
+        if args.stage_source:
+            stage_source(args.stage_source)
+        else:
+            prepare(args.previous_release)
     except (ReleaseError, TransferError) as error:
         parser.exit(1, f"{error}\n")
     except ClientError as error:
