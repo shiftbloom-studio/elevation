@@ -40,6 +40,8 @@ def stage(client, entry, shard):
     print(f'Verified Romanian terrain shard receipts in R2: {completed}.', flush=True)
     if len(completed) == SHARDS:
         index_source(client, entry)
+    elif shard == SHARDS - 1:
+        raise ReleaseError('The final Romanian terrain staging build requires every canonical shard receipt.')
 
 
 def main():
