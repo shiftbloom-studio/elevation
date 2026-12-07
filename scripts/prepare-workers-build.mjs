@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const regionalBinding = 'MAPTERHORN_DATASET_RELEASE';
 const retainedBindings = [
@@ -12,14 +13,35 @@ const retainedBindings = [
 
 async function workerDetails(account, token, endpoint) {
   const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/elevation/${endpoint}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    redirect: 'error', signal: AbortSignal.timeout(15_000),
-  });
-  assert.equal(response.status, 200, `Could not read elevation Worker ${endpoint}.`);
-  const { success, result } = await response.json();
-  assert.ok(success === true, `Cloudflare did not return elevation Worker ${endpoint}.`);
-  return result;
+  let failure;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      // The next check can run minutes later, after the blocking R2 verification.
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', Connection: 'close' },
+        redirect: 'error', signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 200) {
+        const { success, result } = await response.json();
+        assert.ok(success === true && result, `Cloudflare did not return elevation Worker ${endpoint}.`);
+        return result;
+      }
+      await response.body?.cancel();
+      failure = `HTTP ${response.status}`;
+      if (response.status !== 408 && response.status !== 429 && response.status < 500) {
+        throw new Error(`Could not read elevation Worker ${endpoint} (${failure}).`);
+      }
+    } catch (error) {
+      if (!(error instanceof TypeError) && error.name !== 'TimeoutError') throw error;
+      const code = error.cause?.code;
+      failure = typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? code : error.name;
+    }
+    if (attempt < 3) {
+      console.warn(`Retrying elevation Worker ${endpoint} after ${failure}.`);
+      await sleep(attempt * 1_000);
+    }
+  }
+  throw new Error(`Could not read elevation Worker ${endpoint} after 3 attempts (${failure}).`);
 }
 
 async function checkActiveBindings(account, token, desired, plan) {
