@@ -17,9 +17,9 @@ from prepare_sicily_poland import report_error
 from r2_release import ReleaseError
 from regional_sources import load_regional_sources, shard_count
 from stage_regional_shard import (
-    GROUP_SIZE, ImportPlan, checkpoint_prefix, publish_shard_receipt, read_group, shard_receipts, verify_staged_archive,
+    GROUP_SIZE, ImportPlan, checkpoint_prefix, publish_shard_receipt, shard_receipts, verify_staged_archive,
 )
-from transfer_glo30_archive import TransferError, regional_archive
+from transfer_glo30_archive import BUCKET, TransferError, regional_archive
 
 
 SOURCE = "pl5"
@@ -43,7 +43,13 @@ def stage_pl5(client, entry, deadline, *, max_new_groups=MAX_NEW_GROUPS):
     missing = [shard for shard, receipt in enumerate(parents) if receipt is None]
     print(f"PL5 canonical shards absent at start: {missing}.", flush=True)
     groups = {shard: group_ordinals(shard, len(rows)) for shard in missing}
-    prefixes = {shard: checkpoint_prefix(entry, plans[shard]) for shard in missing}
+    keys = {shard: [f"{checkpoint_prefix(entry, plans[shard])}/{number}.json" for number in range(len(groups[shard]))]
+            for shard in missing}
+    present = set()
+    for shard_keys in keys.values():
+        prefix = shard_keys[0].rsplit("/", 1)[0] + "/"
+        for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
+            present.update(item["Key"] for item in page.get("Contents", []))
     completed_groups = requested_tiles = requested_ranges = requested_bytes = useful_bytes = 0
     start_time = monotonic()
     with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024):
@@ -52,8 +58,8 @@ def stage_pl5(client, entry, deadline, *, max_new_groups=MAX_NEW_GROUPS):
             for shard, job in groups.items():
                 if number >= len(job):
                     continue
-                key = f"{prefixes[shard]}/{number}.json"
-                if read_group(client, key, SOURCE, job[number]) is None:
+                key = keys[shard][number]
+                if key not in present:
                     pending[shard] = (key, job[number])
             if not pending:
                 continue
@@ -71,6 +77,7 @@ def stage_pl5(client, entry, deadline, *, max_new_groups=MAX_NEW_GROUPS):
                     "schema": 1, "source": SOURCE, "ordinals": list(assigned),
                     "projections": projections, "rasters": rasters,
                 })
+                present.add(key)
             completed_groups += 1
             requested_tiles += len(ordinals)
             useful_bytes += sum(rows[ordinal][2] for ordinal in ordinals)
@@ -80,7 +87,10 @@ def stage_pl5(client, entry, deadline, *, max_new_groups=MAX_NEW_GROUPS):
             print(f"Verified PL5 checkpoint group {number + 1}; {len(ordinals)} new TIFFs.", flush=True)
 
     for shard, job in groups.items():
-        publish_shard_receipt(client, entry, plans[shard], job)
+        # Listing schedules work only. The canonical assembler still reads and
+        # validates every immutable checkpoint before the shard can be published.
+        if all(key in present for key in keys[shard]):
+            publish_shard_receipt(client, entry, plans[shard], job)
     remaining = [shard for shard, receipt in enumerate(shard_receipts(client, entry, PLAN)) if receipt is None]
     print(
         f"PL5 slice: {requested_tiles} TIFFs, {requested_ranges} planned R2 ranges, "
