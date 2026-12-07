@@ -1,7 +1,8 @@
 {
-  "previousRelease": "mapterhorn-regional-v5",
-  "previousVersion": "4826d72a-e8a7-4539-af9c-4a1903a5a7a9",
-  "release": "mapterhorn-regional-v6",
-  "indexes": "bewallonie,ee,es5a,esmdt50c,esmdt50d,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,itsardegnacostiera,lu,us1ca,us1ka,us1lb",
-  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,beflanders,bewallonie,cy,cz,dkfaroe,ee,es5a,es5b,es5c,es5d,esmdt50c,esmdt50d,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,frrgealti1mayotte,frrgealti1stpm,itaosta,itbozen,itlombardia,itpiemonte,itsardegnacostiera,itsardegnaurban,ittrentino,lu,nlcaribischa,nlcaribischb,nlcaribischc,ptmadeira,rw,sk,tinitaly,us1aa,us1ba,us1ca,us1jc,us1ka,us1la,us1lb,us1ma"
+  "previousRelease": "mapterhorn-regional-v6",
+  "previousVersion": "910fbcd4-e420-489b-b0c5-04cde713f90d",
+  "release": "mapterhorn-regional-v7",
+  "imports": "nosvalbard",
+  "indexes": "nosvalbard",
+  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,beflanders,bewallonie,cy,cz,dkfaroe,ee,es5a,es5b,es5c,es5d,esmdt50c,esmdt50d,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,frrgealti1mayotte,frrgealti1stpm,itaosta,itbozen,itlombardia,itpiemonte,itsardegnacostiera,itsardegnaurban,ittrentino,lu,nlcaribischa,nlcaribischb,nlcaribischc,nosvalbard,ptmadeira,rw,sk,tinitaly,us1aa,us1ba,us1ca,us1jc,us1ka,us1la,us1lb,us1ma"
 }
