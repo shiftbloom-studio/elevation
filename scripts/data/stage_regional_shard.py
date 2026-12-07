@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 import re
+from time import monotonic
 
 from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
@@ -79,7 +80,18 @@ def check_parent_receipt(receipt, plan, shard, key):
         raise ReleaseError(f"Invalid canonical regional shard receipt at {key}.")
 
 
-def stage_part(client, entry, plan, part):
+def shard_receipts(client, entry, plan):
+    receipts = []
+    for shard in range(plan.shards):
+        key = receipt_key(entry, shard, plan.shards)
+        receipt = read_json(client, key)
+        if receipt is not None:
+            check_parent_receipt(receipt, plan, shard, key)
+        receipts.append(receipt)
+    return receipts
+
+
+def stage_part(client, entry, plan, part, *, max_new_groups=None, deadline=None, workers=4):
     archive = regional_archive(entry)
     if (archive.name, archive.tiff_count, shard_count(entry)) != (plan.source, plan.tiff_count, plan.shards):
         raise ReleaseError(f"The {plan.source} source pin no longer matches this import plan.")
@@ -92,25 +104,24 @@ def stage_part(client, entry, plan, part):
     if start >= stop:
         raise ReleaseError(f"Empty import part {part} for {plan.source}.")
     target_key = receipt_key(entry, plan.shard, plan.shards)
-    parents = {}
-    for shard in range(plan.shards):
-        key = receipt_key(entry, shard, plan.shards)
-        parents[shard] = read_json(client, key)
-        if parents[shard] is not None:
-            check_parent_receipt(parents[shard], plan, shard, key)
-    if any(parents[shard] is None for shard in range(plan.shards) if shard != plan.shard):
-        raise ReleaseError(f"The {plan.source} import plan requires all other canonical shard receipts.")
+    parents = shard_receipts(client, entry, plan)
     if parents[plan.shard] is not None:
         print(f"Verified completed {plan.source} shard {plan.shard + 1}/{plan.shards}.", flush=True)
-        index_source(client, entry)
+        if all(receipt is not None for receipt in parents):
+            index_source(client, entry)
         return
 
     prefix = f"{raster_release(entry)}/shards/checkpoints-v1/{plan.shard}-of-{plan.shards}"
-    with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024), ThreadPoolExecutor(max_workers=4) as executor:
+    new_groups = 0
+    with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024), ThreadPoolExecutor(max_workers=workers) as executor:
         for number in range(start, stop):
             ordinals = groups[number]
             key = f"{prefix}/{number}.json"
             if read_group(client, key, plan.source, ordinals) is None:
+                if ((max_new_groups is not None and new_groups >= max_new_groups)
+                        or (deadline is not None and monotonic() >= deadline)):
+                    print(f"{plan.source} paused at group {number + 1}/{len(groups)} after {new_groups} new checkpoints.", flush=True)
+                    return
                 projections, rasters = {}, []
                 for definitions, windows in executor.map(
                     lambda ordinal: import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=etag),
@@ -122,6 +133,7 @@ def stage_part(client, entry, plan, part):
                     "schema": 1, "source": plan.source, "ordinals": list(ordinals),
                     "projections": projections, "rasters": rasters,
                 })
+                new_groups += 1
             print(f"Verified {plan.source} group {number + 1}/{len(groups)} ({len(ordinals)} TIFFs).", flush=True)
 
     projections, rasters = {}, []
@@ -138,7 +150,8 @@ def stage_part(client, entry, plan, part):
     })
     check_parent_receipt(read_json(client, target_key), plan, plan.shard, target_key)
     print(f"Verified complete {plan.source} shard {plan.shard + 1}/{plan.shards} ({len(job)} TIFFs).", flush=True)
-    index_source(client, entry)
+    if all(receipt is not None for receipt in shard_receipts(client, entry, plan)):
+        index_source(client, entry)
 
 
 def main():
