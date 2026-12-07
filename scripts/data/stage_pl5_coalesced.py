@@ -15,7 +15,7 @@ from import_regional import add_projections, index_source, publish_json
 from packed_raster import r2_client
 from prepare_sicily_poland import report_error
 from r2_release import ReleaseError
-from regional_sources import load_regional_sources, shard_count
+from regional_sources import load_regional_sources, raster_release, shard_count
 from stage_regional_shard import (
     GROUP_SIZE, ImportPlan, checkpoint_prefix, publish_shard_receipt, shard_receipts, verify_staged_archive,
 )
@@ -50,6 +50,11 @@ def stage_pl5(client, entry, deadline, *, max_new_groups=MAX_NEW_GROUPS):
         prefix = shard_keys[0].rsplit("/", 1)[0] + "/"
         for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
             present.update(item["Key"] for item in page.get("Contents", []))
+    packed_keys = set()
+    if missing:
+        prefix = f"{raster_release(entry)}/rasters/{SOURCE}/"
+        for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
+            packed_keys.update(item["Key"] for item in page.get("Contents", []))
     completed_groups = requested_tiles = requested_ranges = requested_bytes = useful_bytes = 0
     start_time = monotonic()
     with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024):
@@ -67,7 +72,7 @@ def stage_pl5(client, entry, deadline, *, max_new_groups=MAX_NEW_GROUPS):
                 break
             ordinals = sorted(chain.from_iterable(job for _, job in pending.values()))
             outputs = {shard: ({}, []) for shard in pending}
-            for ordinal, definitions, rasters in pack_pl5_ranges(client, archive, entry, rows, etag, ordinals, workers=4):
+            for ordinal, definitions, rasters in pack_pl5_ranges(client, archive, entry, rows, etag, ordinals, workers=4, packed_keys=packed_keys):
                 projections, packed_rasters = outputs[ordinal % PLAN.shards]
                 add_projections(projections, definitions)
                 packed_rasters.extend(rasters)

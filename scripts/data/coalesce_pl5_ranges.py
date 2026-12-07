@@ -45,7 +45,7 @@ def plan_ranges(rows, ordinals):
         yield start, end, members
 
 
-def pack_pl5_ranges(client, archive, entry, rows, archive_etag, ordinals, *, workers=4):
+def pack_pl5_ranges(client, archive, entry, rows, archive_etag, ordinals, *, workers=4, packed_keys=None):
     """Yield packed results in original TIFF order regardless of the canonical shard."""
     if archive.name != "pl5" or entry.get("source") != "pl5":
         raise ReleaseError("Use the coalesced TAR reader only for the verified PL5 source.")
@@ -57,14 +57,14 @@ def pack_pl5_ranges(client, archive, entry, rows, archive_etag, ordinals, *, wor
             raise ReleaseError("A PL5 TIFF range extends beyond the verified archive.")
         if len(members) == 1:
             ordinal = members[0]
-            return [(ordinal, *import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=archive_etag))]
+            return [(ordinal, *import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=archive_etag, packed_keys=packed_keys))]
         payload, _, _ = read_existing_part(client, archive, archive_etag, start, end - 1)
         view = memoryview(payload)
         results = []
         for ordinal in members:
             row = rows[ordinal]
             offset, size = row[1] - start, row[2]
-            results.append((ordinal, *import_tiff(client, archive, entry, ordinal, row, native_bytes=view[offset:offset + size])))
+            results.append((ordinal, *import_tiff(client, archive, entry, ordinal, row, native_bytes=view[offset:offset + size], packed_keys=packed_keys)))
         return results
 
     intervals = plan_ranges(rows, ordinals)

@@ -71,14 +71,14 @@ def windows(width, height):
             yield Window(x, y, min(WINDOW_SIZE, width - x), min(WINDOW_SIZE, height - y))
 
 
-def upload_window(client, raster, window, layout, archive, row, member, release, output, sample_mask):
+def upload_window(client, raster, window, layout, archive, row, member, release, output, sample_mask, *, packed_keys=None):
     code, _, to_wgs84, datum, resolution, scale, offset, alpha_band = layout
     key = f"{release}/rasters/{archive.name}/{member}.g30"
     width, height = int(window.width), int(window.height)
     transform = raster.window_transform(window)
     header_bytes = FIXED_HEADER.size + 4 * (math.ceil(width / TILE_SIZE) * math.ceil(height / TILE_SIZE) + 1)
     metadata = {**sheet_metadata(archive, row), "source-window": f"{int(window.col_off)},{int(window.row_off)},{width},{height}"}
-    existing = read_remote(client.head_object, key)
+    existing = read_remote(client.head_object, key) if packed_keys is None or key in packed_keys else None
     if existing is not None:
         size = existing["ContentLength"]
         if existing.get("Metadata") != metadata or not header_bytes < size <= MAX_PACKED_BYTES:
@@ -119,7 +119,7 @@ def regional_sample_mask(raster, source):
         yield None
 
 
-def import_tiff(client, archive, entry, ordinal, row, *, archive_etag=None, native_bytes=None):
+def import_tiff(client, archive, entry, ordinal, row, *, archive_etag=None, native_bytes=None, packed_keys=None):
     name, offset, size = row
     # These audited 1 m sheets lie entirely within equal or finer existing coverage.
     if (
@@ -148,7 +148,7 @@ def import_tiff(client, archive, entry, ordinal, row, *, archive_etag=None, nati
             for index, window in enumerate(windows(raster.width, raster.height)):
                 stored = upload_window(
                     client, raster, window, native, archive, row, ordinal * MEMBER_STRIDE + index,
-                    raster_release(entry), output, sample_mask,
+                    raster_release(entry), output, sample_mask, packed_keys=packed_keys,
                 )
                 if stored is not None:
                     packed.append(stored)

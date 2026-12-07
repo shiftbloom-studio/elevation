@@ -114,6 +114,8 @@ def put_immutable(client, key, content, length, digest, content_type, metadata=N
             raise
         # A previous attempt can commit before the client receives its response.
         result = client.head_object(Bucket=BUCKET, Key=key)
+        if metadata is not None and result.get("Metadata") != metadata:
+            raise ReleaseError(f"R2 object metadata differs at {key}.")
     if result.get("ETag", "").strip('"') != digest.hex():
         raise ReleaseError(f"R2 object contents differ at {key}.")
 
