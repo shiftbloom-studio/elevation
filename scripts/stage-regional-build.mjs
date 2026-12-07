@@ -5,9 +5,12 @@ import { join } from 'node:path';
 
 async function stage() {
   const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
-  if (WORKERS_CI !== '1' || !/^codex\/import-r2-bulk-[1-6]$/.test(WORKERS_CI_BRANCH ?? '')) {
-    throw new Error('Regional staging requires a Workers Builds preview assigned to imports.');
+  if (WORKERS_CI !== '1') return;
+  if (WORKERS_CI_BRANCH !== 'codex/import-r2-si') {
+    throw new Error('Slovenian terrain staging requires its dedicated Workers Builds preview.');
   }
+  const task = JSON.parse(await readFile('scripts/data/stage-regional-build.json', 'utf8'));
+  if (task.source !== 'si') throw new Error('This Workers Builds preview stages only Slovenian terrain.');
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
   const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
   const token = R2_BUCKET_EDIT_API_KEY ?? CLOUDFLARE_API_TOKEN;
