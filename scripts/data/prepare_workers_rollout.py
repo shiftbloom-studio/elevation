@@ -10,15 +10,29 @@ import sys
 from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
 
-from import_regional import index_source
+from import_regional import import_shard, index_source
 from packed_raster import r2_client, read_remote
 from prepare_ostn15 import UK_SOURCES, verify_grid
 from r2_release import ReleaseError, r2_credentials
 from regional_index import publish_region, read_json, valid_release, verify_region
-from regional_sources import load_regional_sources, selected_sources
+from regional_sources import load_regional_sources, selected_sources, shard_count
+from transfer_glo30_archive import TransferError, regional_archive, verify_index, verify_metadata
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def import_staged_source(client, entry):
+    archive = regional_archive(entry)
+    original = read_remote(client.head_object, archive.key)
+    index = read_remote(client.head_object, archive.index_key)
+    if original is None or not original.get("ETag") or index is None:
+        raise ReleaseError(f"Missing verified archive or TIFF index in R2 for {archive.name}.")
+    verify_metadata(archive, original, original["ETag"])
+    verify_index(client, archive, index, original["ETag"])
+    shards = shard_count(entry)
+    for shard in range(shards):
+        import_shard(client, entry, shard, shards)
 
 
 def prepare(previous_release):
@@ -33,8 +47,11 @@ def prepare(previous_release):
     entries = load_regional_sources()
     sources = selected_sources(plan["sources"], entries)
     indexes = selected_sources(plan["indexes"], entries) if plan.get("indexes") else ()
+    imports = selected_sources(plan["imports"], entries) if plan.get("imports") else ()
     if not set(indexes).issubset(sources):
         raise ReleaseError("The indexed sources must be part of the planned release.")
+    if not set(imports).issubset(indexes):
+        raise ReleaseError("The imported sources must be included in the release indexing step.")
     client = r2_client(Session())
     active = verify_region(client, previous_release, entries)
     if not set(active["sourceIds"]).issubset(sources):
@@ -46,6 +63,8 @@ def prepare(previous_release):
         verify_grid(client)
 
     if read_remote(client.head_object, f"{release}/manifest.json") is None:
+        for source in imports:
+            import_staged_source(client, entries[source])
         for source in indexes:
             index_source(client, entries[source])
         publish_region(client, release, {source: entries[source] for source in sources})
@@ -72,7 +91,7 @@ def main():
     args = parser.parse_args()
     try:
         prepare(args.previous_release)
-    except ReleaseError as error:
+    except (ReleaseError, TransferError) as error:
         parser.exit(1, f"{error}\n")
     except ClientError as error:
         status = error.response["ResponseMetadata"]["HTTPStatusCode"]
