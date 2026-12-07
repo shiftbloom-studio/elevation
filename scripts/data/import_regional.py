@@ -119,7 +119,7 @@ def regional_sample_mask(raster, source):
         yield None
 
 
-def import_tiff(client, archive, entry, ordinal, row, *, archive_etag=None):
+def import_tiff(client, archive, entry, ordinal, row, *, archive_etag=None, native_bytes=None):
     name, offset, size = row
     # These audited 1 m sheets lie entirely within equal or finer existing coverage.
     if (
@@ -130,7 +130,12 @@ def import_tiff(client, archive, entry, ordinal, row, *, archive_etag=None):
     with TemporaryDirectory(prefix=f"elevation-{archive.name}-") as directory:
         source = Path(directory) / "native.tif"
         output = Path(directory) / "window.g30"
-        download_archive_member(client, archive, name, offset, size, source, archive_etag=archive_etag)
+        if native_bytes is None:
+            download_archive_member(client, archive, name, offset, size, source, archive_etag=archive_etag)
+        else:
+            if len(native_bytes) != size:
+                raise ReleaseError(f"Unexpected cached TIFF size for {archive.name}/{name}.")
+            source.write_bytes(native_bytes)
         with rasterio.open(source) as raster, regional_sample_mask(raster, archive.name) as sample_mask:
             native = raster_layout(raster, entry)
             code, projection, _, _, resolution, _, _, _ = native
