@@ -12,6 +12,7 @@ from import_regional import import_shard, index_source, read_json, receipt_key
 from packed_raster import r2_client, read_remote
 from prepare_ostn15 import UK_SOURCES, publish_grid, verify_grid
 from r2_release import ReleaseError
+from regional_index import load_descriptors
 from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count
 from transfer_glo30_archive import TransferError, regional_archive, verify_index, verify_metadata
 
@@ -73,6 +74,8 @@ def stage(client, entry, requested):
         if needs_ostn15:
             verify_grid(client)
         index_source(client, entry)
+        _, manifest = load_descriptors(client, {archive.name: entry})
+        print(f"Validated {archive.name} source descriptor for {manifest['tileCount']:,} packed raster windows.", flush=True)
 
 
 def main():
