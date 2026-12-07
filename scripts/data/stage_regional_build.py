@@ -14,7 +14,7 @@ from botocore.session import Session
 import rasterio
 
 from import_regional import (
-    MAX_PACKED_BYTES, MEMBER_STRIDE, add_projections, import_tiff, index_source, publish_json, read_json, receipt_key,
+    MAX_PACKED_BYTES, MEMBER_STRIDE, add_projections, import_shard, import_tiff, index_source, publish_json, read_json, receipt_key,
 )
 from packed_raster import FIXED_HEADER, r2_client
 from prepare_ostn15 import UK_SOURCES, verify_grid
@@ -142,6 +142,17 @@ def run():
     client = r2_client(Session())
     if task["action"] == "pack":
         import_groups(client, entry, task)
+    elif task["action"] == "whole":
+        verified_archive(client, entry)
+        shard = task["shard"]
+        shards = shard_count(entry)
+        if type(shard) is not int or not 0 <= shard < shards:
+            raise ReleaseError(f"Invalid canonical shard for {source}.")
+        if source in UK_SOURCES:
+            verify_grid(client)
+        import_shard(client, entry, shard, shards)
+    elif task["action"] == "check":
+        verified_archive(client, entry)
     elif task["action"] == "index":
         verified_archive(client, entry)
         for shard in range(shard_count(entry)):
