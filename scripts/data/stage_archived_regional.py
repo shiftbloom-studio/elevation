@@ -45,7 +45,7 @@ def verified_receipts(client, entry):
     return finished
 
 
-def stage(client, entry, requested):
+def stage(client, entry, requested, *, require_complete=False):
     archive = regional_archive(entry)
     shards = shard_count(entry)
     if shards != STAGING_SHARDS.get(archive.name) or any(not 0 <= shard < shards for shard in requested):
@@ -76,11 +76,15 @@ def stage(client, entry, requested):
         index_source(client, entry)
         _, manifest = load_descriptors(client, {archive.name: entry})
         print(f"Validated {archive.name} source descriptor for {manifest['tileCount']:,} packed raster windows.", flush=True)
+    elif require_complete:
+        missing = sorted(set(range(shards)).difference(finished))
+        raise ReleaseError(f"{archive.name} source indexing still requires canonical shards {missing}.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", choices=STAGING_SHARDS)
+    parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args()
     requested = shard_numbers(args.source, os.environ.get("WORKERS_CI_BRANCH", ""))
     if os.environ.get("WORKERS_CI") != "1" or not requested:
@@ -89,7 +93,7 @@ def main():
         entries = load_regional_sources()
         (source,) = selected_sources(args.source, entries)
         client = r2_client(Session())
-        stage(client, entries[source], requested)
+        stage(client, entries[source], requested, require_complete=args.require_complete)
         if source == "es2b" and requested == (10,):
             for other in ("ukengland", "ukscotland"):
                 entry = entries[other]
