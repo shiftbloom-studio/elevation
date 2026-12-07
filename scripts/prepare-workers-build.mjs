@@ -75,7 +75,8 @@ async function prepare() {
   const stagedSource = /^--stage-regional=(autas|es2b|ukengland|ukscotland|ukwales)$/.exec(stageArgument ?? '')?.[1];
   if (stageArgument !== undefined) {
     assert.ok(stagedSource, 'Workers Builds did not receive an approved staging source.');
-    assert.match(WORKERS_CI_BRANCH, new RegExp(`^codex/import-r2-${stagedSource}-(?:0|[1-9][0-9]?)$`),
+    const shard = '(?:0|[1-9][0-9]?)';
+    assert.match(WORKERS_CI_BRANCH, new RegExp(`^codex/import-r2-${stagedSource}-${shard}(?:-${shard})?$`),
       'The archived raster importer runs only on the matching preview branches.');
   } else if (WORKERS_CI_BRANCH !== 'main') return;
 

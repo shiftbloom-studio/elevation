@@ -1,4 +1,4 @@
-"""Pack one already-archived raster shard from its Workers Builds preview branch."""
+"""Pack already-archived raster shards from their Workers Builds preview branch."""
 
 import argparse
 import os
@@ -19,6 +19,16 @@ from transfer_glo30_archive import TransferError, regional_archive, verify_index
 STAGING_SHARDS = {"autas": 4, "es2b": 15, "ukengland": 20, "ukscotland": 18, "ukwales": 3}
 
 
+def shard_numbers(source, branch):
+    match = re.fullmatch(rf"codex/import-r2-{source}-(0|[1-9][0-9]?)(?:-(0|[1-9][0-9]?))?", branch)
+    if match is None:
+        return ()
+    numbers = tuple(int(value) for value in match.groups() if value is not None)
+    if tuple(sorted(set(numbers))) != numbers or numbers[-1] >= STAGING_SHARDS[source]:
+        return ()
+    return numbers
+
+
 def verified_receipts(client, entry):
     archive = regional_archive(entry)
     shards = shard_count(entry)
@@ -34,10 +44,10 @@ def verified_receipts(client, entry):
     return finished
 
 
-def stage(client, entry, shard):
+def stage(client, entry, requested):
     archive = regional_archive(entry)
     shards = shard_count(entry)
-    if shards != STAGING_SHARDS.get(archive.name) or not 0 <= shard < shards:
+    if shards != STAGING_SHARDS.get(archive.name) or any(not 0 <= shard < shards for shard in requested):
         raise ReleaseError(f"The preview branch does not match the pinned {archive.name} import plan.")
 
     original = read_remote(client.head_object, archive.key)
@@ -49,14 +59,15 @@ def stage(client, entry, shard):
 
     needs_ostn15 = archive.name in UK_SOURCES
     if needs_ostn15:
-        if archive.name == "ukwales" and shard == 0:
+        if archive.name == "ukwales" and 0 in requested:
             publish_grid(client)
         else:
             verify_grid(client)
-    import_shard(client, entry, shard, shards)
+    for shard in requested:
+        import_shard(client, entry, shard, shards)
     finished = verified_receipts(client, entry)
-    if shard not in finished:
-        raise ReleaseError(f"{archive.name} shard {shard} did not write its verified receipt.")
+    if not set(requested).issubset(finished):
+        raise ReleaseError(f"The requested {archive.name} shards did not write all verified receipts.")
     print(f"Verified {archive.name} canonical shards in R2: {finished}.", flush=True)
     if len(finished) == shards:
         if needs_ostn15:
@@ -68,16 +79,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", choices=STAGING_SHARDS)
     args = parser.parse_args()
-    branch = re.fullmatch(rf"codex/import-r2-{args.source}-(0|[1-9][0-9]?)", os.environ.get("WORKERS_CI_BRANCH", ""))
-    if os.environ.get("WORKERS_CI") != "1" or branch is None or int(branch[1]) >= STAGING_SHARDS[args.source]:
+    requested = shard_numbers(args.source, os.environ.get("WORKERS_CI_BRANCH", ""))
+    if os.environ.get("WORKERS_CI") != "1" or not requested:
         parser.error("This import requires a matching Workers Builds preview branch.")
     try:
         entries = load_regional_sources()
         (source,) = selected_sources(args.source, entries)
         client = r2_client(Session())
-        shard = int(branch[1])
-        stage(client, entries[source], shard)
-        if source == "es2b" and shard == 10:
+        stage(client, entries[source], requested)
+        if source == "es2b" and requested == (10,):
             for other in ("ukengland", "ukscotland"):
                 entry = entries[other]
                 receipts = verified_receipts(client, entry)
