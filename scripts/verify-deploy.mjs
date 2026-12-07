@@ -160,7 +160,7 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'cy', latitude: 34.9704334734, longitude: 32.4661095686, elevation: 213.15, resolution: 1, horizontalCrs: 'EPSG:4258' },
     { sourceId: 'cz', latitude: 50.0755085657, longitude: 14.4378066598, elevation: 247.58, resolution: 5, horizontalCrs: 'EPSG:3045' },
     { sourceId: 'dk', latitude: 56.7309702187, longitude: 8.6322683809, elevation: 14.79, resolution: 0.4, horizontalCrs: 'EPSG:25832' },
-    { sourceId: 'es2b', latitude: 38.8126985712, longitude: -5.3142032592, elevation: 479.93, resolution: 2, horizontalCrs: 'EPSG:25830' },
+    { sourceId: 'es2b', latitude: 41.5552490378, longitude: -5.7671436571, elevation: 691.80, resolution: 2, horizontalCrs: 'EPSG:25830' },
     { sourceId: 'frhd2154e', latitude: 41.6345686166, longitude: 9.0330747955, elevation: 384.83, resolution: 0.5, horizontalCrs: 'EPSG:2154' },
     { sourceId: 'itsicily', latitude: 37.18509690630633, longitude: 13.957416769202194, elevation: 171.34, resolution: 2, horizontalCrs: 'EPSG:25833' },
     { sourceId: 'ro', latitude: 46.4277244561, longitude: 22.4695770745, elevation: 458.03, resolution: 1, horizontalCrs: 'EPSG:3844' },
@@ -169,6 +169,7 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'itsardegnaurban', latitude: 40.854015703, longitude: 8.9573776771, elevation: 128.48, resolution: 1, horizontalCrs: 'EPSG:32632' },
     { sourceId: 'pl5', latitude: 52.8106192229, longitude: 20.0857444447, elevation: 108.91, resolution: 5, horizontalCrs: 'EPSG:2180' },
     { sourceId: 'pt', latitude: 38.1318232949, longitude: -7.7624189192, elevation: 149.08, resolution: 0.5, horizontalCrs: 'EPSG:3763' },
+    { sourceId: 'us1kc', latitude: 44.8382473089, longitude: -74.8102085146, elevation: 83.45, resolution: 1, horizontalCrs: 'EPSG:26918' },
     // Both 2013 and 2020 USGS rasters cover this point. The 2020 survey takes priority.
     { sourceId: 'us1fb', latitude: 39.7631695, longitude: -104.9835772, elevation: 1581.80, resolution: 1, horizontalCrs: 'EPSG:26913' },
     { sourceId: 'atkaernten', latitude: 46.9721017671, longitude: 12.9219635303, elevation: 1844.35, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
