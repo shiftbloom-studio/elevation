@@ -1,7 +1,7 @@
 {
-  "previousRelease": "mapterhorn-regional-v16",
-  "previousVersion": "b835b5f6-3565-4bd1-a27b-0074040c5eee",
-  "release": "mapterhorn-regional-v17",
-  "indexes": "us1cc",
-  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,autas,beflanders,bewallonie,chzh,cy,cz,dkfaroe,ee,es2b,es2c,es5a,es5b,es5c,es5d,esmdt50c,esmdt50d,frhd2154e,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,frrgealti1guiana,frrgealti1mayotte,frrgealti1stpm,frrgealti5guiana,itaosta,itbozen,itlombardia,itpiemonte,itsardegnacostiera,itsardegnaurban,itsicily,ittrentino,lu,nlahn5lowresfilled,nlcaribischa,nlcaribischb,nlcaribischc,nosvalbard,pl5,ptmadeira,ro,rw,si,sk,tinitaly,ukscotland,ukwales,us1aa,us1ba,us1ca,us1cc,us1jc,us1ka,us1kc,us1la,us1lb,us1ma"
+  "previousRelease": "mapterhorn-regional-v17",
+  "previousVersion": "45cb4cfc-0b34-4797-ae1f-8f4f9820062c",
+  "release": "mapterhorn-regional-v18",
+  "indexes": "us1lc",
+  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,autas,beflanders,bewallonie,chzh,cy,cz,dkfaroe,ee,es2b,es2c,es5a,es5b,es5c,es5d,esmdt50c,esmdt50d,frhd2154e,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,frrgealti1guiana,frrgealti1mayotte,frrgealti1stpm,frrgealti5guiana,itaosta,itbozen,itlombardia,itpiemonte,itsardegnacostiera,itsardegnaurban,itsicily,ittrentino,lu,nlahn5lowresfilled,nlcaribischa,nlcaribischb,nlcaribischc,nosvalbard,pl5,ptmadeira,ro,rw,si,sk,tinitaly,ukscotland,ukwales,us1aa,us1ba,us1ca,us1cc,us1jc,us1ka,us1kc,us1la,us1lb,us1lc,us1ma"
 }
