@@ -5,8 +5,8 @@ import { join } from 'node:path';
 
 async function stage() {
   const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
-  if (WORKERS_CI !== '1' || WORKERS_CI_BRANCH !== 'codex/import-r2-pl5-coalesced') {
-    throw new Error('PL5 staging requires the authorized Workers Builds preview branch.');
+  if (WORKERS_CI !== '1' || WORKERS_CI_BRANCH !== 'codex/verify-r2-pl5') {
+    throw new Error('PL5 verification requires the authorized Workers Builds preview branch.');
   }
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
   const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
@@ -23,7 +23,7 @@ async function stage() {
     execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit', timeout: 60_000 });
     execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
       '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit', timeout: 120_000 });
-    execFileSync(python, ['-u', 'scripts/data/stage_pl5_coalesced.py'], {
+    execFileSync(python, ['-u', 'scripts/data/verify_pl5_complete.py'], {
       env: {
         ...systemEnv, WORKERS_CI, WORKERS_CI_BRANCH, CF_ACCOUNT_ID: account, R2_BUCKET_EDIT_API_KEY: token,
       },
@@ -38,7 +38,7 @@ try {
   await stage();
 } catch (error) {
   console.error(error.code === 'ETIMEDOUT'
-    ? 'PL5 staging exceeded this build’s time budget. Completed R2 checkpoints can be resumed.'
-    : Number.isSafeInteger(error.status) ? 'PL5 staging exited with an error.' : error.message);
+    ? 'PL5 verification exceeded this build’s time budget.'
+    : Number.isSafeInteger(error.status) ? 'PL5 verification exited with an error.' : error.message);
   process.exitCode = 1;
 }
