@@ -154,7 +154,7 @@ def receipt_key(entry, shard, shards):
     return f"{raster_release(entry)}/shards/{shard}-of-{shards}.json"
 
 
-def import_shard(client, entry, shard, shards):
+def import_shard(client, entry, shard, shards, workers=4):
     archive = regional_archive(entry)
     expected = len(range(shard, archive.tiff_count, shards))
     key = receipt_key(entry, shard, shards)
@@ -168,7 +168,7 @@ def import_shard(client, entry, shard, shards):
     job = list(range(shard, len(rows), shards))
     projections = {}
     rasters = []
-    with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024), ThreadPoolExecutor(max_workers=4) as executor:
+    with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024), ThreadPoolExecutor(max_workers=workers) as executor:
         for index in range(0, len(job), 32):
             group = job[index:index + 32]
             for definitions, windows_for_tiff in executor.map(

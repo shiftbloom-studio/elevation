@@ -22,17 +22,20 @@ from transfer_glo30_archive import TransferError, regional_archive, verify_index
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def import_staged_source(client, entry):
+def import_staged_source(client, entry, shard=None, workers=4):
     archive = regional_archive(entry)
+    shards = shard_count(entry)
+    if shard is not None and not 0 <= shard < shards:
+        raise ReleaseError(f"Invalid staged shard for {archive.name}.")
     original = read_remote(client.head_object, archive.key)
     index = read_remote(client.head_object, archive.index_key)
     if original is None or not original.get("ETag") or index is None:
         raise ReleaseError(f"Missing verified archive or TIFF index in R2 for {archive.name}.")
     verify_metadata(archive, original, original["ETag"])
     verify_index(client, archive, index, original["ETag"])
-    shards = shard_count(entry)
-    for shard in range(shards):
-        import_shard(client, entry, shard, shards)
+    selected_shards = range(shards) if shard is None else (shard,)
+    for number in selected_shards:
+        import_shard(client, entry, number, shards, workers=workers)
 
 
 def prepare(previous_release):
