@@ -398,6 +398,7 @@ def verify_index(client, archive, head, archive_etag):
         last_end = start + length
         names.add(name)
     print(f"Verified {len(rows):,} indexed TIFFs at {BUCKET}/{archive.index_key}.", flush=True)
+    return rows
 
 
 def transfer(client, client_error, archive, part_bytes, workers):
