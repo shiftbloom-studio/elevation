@@ -1,4 +1,6 @@
 {
-  "release": "mapterhorn-regional-v4",
-  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,cy,cz,dkfaroe,es5d,frrgealti1mayotte,frrgealti1stpm,itbozen,itlombardia,itpiemonte,itsardegnaurban,ittrentino,nlcaribischa,nlcaribischb,nlcaribischc,ptmadeira,rw,us1jc,us1ma"
+  "previousRelease": "mapterhorn-regional-v4",
+  "release": "mapterhorn-regional-v5",
+  "indexes": "au5g,au5h,au5i,beflanders,es5b,es5c,itaosta,sk,tinitaly,us1aa,us1ba,us1la",
+  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,beflanders,cy,cz,dkfaroe,es5b,es5c,es5d,frrgealti1mayotte,frrgealti1stpm,itaosta,itbozen,itlombardia,itpiemonte,itsardegnaurban,ittrentino,nlcaribischa,nlcaribischb,nlcaribischc,ptmadeira,rw,sk,tinitaly,us1aa,us1ba,us1jc,us1la,us1ma"
 }

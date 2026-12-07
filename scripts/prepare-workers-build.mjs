@@ -5,13 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const regionalBinding = 'MAPTERHORN_DATASET_RELEASE';
-const previousRelease = 'mapterhorn-regional-v1a';
 const retainedBindings = [
   'DATASET_RELEASE', 'GLOBAL_DATASET_RELEASE', 'US_DATASET_RELEASE',
   'DE_DATASET_RELEASE', 'IS_DATASET_RELEASE',
 ];
 
-async function checkActiveBindings(account, token, desired) {
+async function checkActiveBindings(account, token, desired, previousRelease) {
   const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/elevation/settings`;
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
@@ -38,12 +37,14 @@ async function prepare() {
   if (WORKERS_CI_BRANCH !== 'main') return;
 
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
+  const plan = JSON.parse(await readFile('scripts/data/workers-regional-release.json', 'utf8'));
   const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
   assert.ok(/^[a-f0-9]{32}$/.test(account ?? '') && account === config.account_id && CLOUDFLARE_API_TOKEN,
     'Workers Builds is missing credentials for the configured Cloudflare account.');
   assert.ok(config.name === 'elevation' && config.vars.GLOBAL_DATASET_RELEASE === 'glo30-mapterhorn-v1',
     'The deployment must bind the GLO-30 fallback.');
-  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars);
+  assert.ok(/^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$/.test(plan.previousRelease), 'Missing previous regional release.');
+  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan.previousRelease);
 
   const systemEnv = Object.fromEntries([
     'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
@@ -62,7 +63,7 @@ async function prepare() {
     execFileSync(python, ['scripts/data/import_glo30.py', 'verify'], { env: r2Env, stdio: 'inherit' });
     execFileSync(python, ['scripts/data/prepare_workers_rollout.py', '--previous-release', activeRelease],
       { env: r2Env, stdio: 'inherit' });
-    await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars);
+    await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan.previousRelease);
   } finally {
     await rm(venv, { recursive: true, force: true });
   }

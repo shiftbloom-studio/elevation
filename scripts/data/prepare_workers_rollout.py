@@ -10,6 +10,7 @@ import sys
 from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
 
+from import_regional import index_source
 from packed_raster import r2_client, read_remote
 from prepare_ostn15 import UK_SOURCES, verify_grid
 from r2_release import ReleaseError, r2_credentials
@@ -31,6 +32,9 @@ def prepare(previous_release):
         raise ReleaseError("The deploy must bind the planned regional release and the GLO-30 fallback.")
     entries = load_regional_sources()
     sources = selected_sources(plan["sources"], entries)
+    indexes = selected_sources(plan["indexes"], entries) if plan.get("indexes") else ()
+    if not set(indexes).issubset(sources):
+        raise ReleaseError("The indexed sources must be part of the planned release.")
     client = r2_client(Session())
     active = verify_region(client, previous_release, entries)
     if not set(active["sourceIds"]).issubset(sources):
@@ -42,6 +46,8 @@ def prepare(previous_release):
         verify_grid(client)
 
     if read_remote(client.head_object, f"{release}/manifest.json") is None:
+        for source in indexes:
+            index_source(client, entries[source])
         publish_region(client, release, {source: entries[source] for source in sources})
     published = verify_region(client, release, entries)
     if set(published["sourceIds"]) != set(sources):
