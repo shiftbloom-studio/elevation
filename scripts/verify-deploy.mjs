@@ -169,6 +169,7 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'atkaernten', latitude: 46.9721017671, longitude: 12.9219635303, elevation: 1844.35, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
     { sourceId: 'atoberoesterreich', latitude: 48.1026479296, longitude: 12.8038691306, elevation: 502.67, resolution: 0.5, horizontalCrs: 'EPSG:31255' },
     { sourceId: 'atsalzburg', latitude: 47.1938382981, longitude: 12.3924004868, elevation: 2455.42, resolution: 0.5, horizontalCrs: 'EPSG:31258' },
+    { sourceId: 'bewallonie', latitude: 50.6540563904, longitude: 3.5675421213, elevation: 53.65, resolution: 0.5, horizontalCrs: 'EPSG:3812' },
     { sourceId: 'ukengland', latitude: 53.53039929111773, longitude: -2.736152390133053, elevation: 118.17, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
