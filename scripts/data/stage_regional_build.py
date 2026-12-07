@@ -68,11 +68,15 @@ def checked_receipt(client, key, source, ordinals, etag=None):
 
 
 def finish_shard(client, source, etag, ordinals, groups, keys, target):
-    present = set()
-    for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=keys[0].rsplit("/", 1)[0] + "/"):
-        present.update(item["Key"] for item in page.get("Contents", []))
-    if not set(keys).issubset(present):
-        return
+    if keys:
+        prefix = keys[0].rsplit("/", 1)[0] + "/"
+        present = {
+            item["Key"]
+            for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
+            for item in page.get("Contents", [])
+        }
+        if not set(keys).issubset(present):
+            return
     projections, rasters = {}, []
     for key, group in zip(keys, groups, strict=True):
         checkpoint = checked_receipt(client, key, source, group, etag)
@@ -87,15 +91,23 @@ def finish_shard(client, source, etag, ordinals, groups, keys, target):
     print(f"Verified completed canonical shard {target}.", flush=True)
 
 
+def shard_groups(entry, shard):
+    shards = shard_count(entry)
+    ordinals = range(shard, entry["tiffCount"], shards)
+    size = group_width(entry)
+    groups = [ordinals[start:start + size] for start in range(0, len(ordinals), size)]
+    prefix = f"{raster_release(entry)}/shards/bulk-v1/{shard}-of-{shards}"
+    keys = [f"{prefix}/{number}.json" for number in range(len(groups))]
+    return ordinals, groups, keys
+
+
 def import_groups(client, entry, task):
     source = entry["source"]
     shards = shard_count(entry)
     shard = task["shard"]
     if type(shard) is not int or not 0 <= shard < shards:
         raise ReleaseError(f"Invalid canonical shard for {source}.")
-    ordinals = range(shard, entry["tiffCount"], shards)
-    size = group_width(entry)
-    groups = [ordinals[start:start + size] for start in range(0, len(ordinals), size)]
+    ordinals, groups, keys = shard_groups(entry, shard)
     first, stop = task["first"], task["stop"]
     if type(first) is not int or type(stop) is not int or not 0 <= first < stop <= len(groups):
         raise ReleaseError(f"Invalid checkpoint interval for {source} shard {shard}.")
@@ -106,8 +118,6 @@ def import_groups(client, entry, task):
     if source in UK_SOURCES:
         verify_grid(client)
     archive, etag, rows = verified_archive(client, entry)
-    prefix = f"{raster_release(entry)}/shards/bulk-v1/{shard}-of-{shards}"
-    keys = [f"{prefix}/{number}.json" for number in range(len(groups))]
     largest = max(rows[ordinal][2] for ordinal in chain.from_iterable(groups[first:stop]))
     disk = shutil.disk_usage(gettempdir()).free
     if largest + MAX_PACKED_BYTES + 512 * 1024**2 > disk:
@@ -154,12 +164,15 @@ def run():
     elif task["action"] == "check":
         verified_archive(client, entry)
     elif task["action"] == "index":
-        verified_archive(client, entry)
-        for shard in range(shard_count(entry)):
-            ordinals = range(shard, entry["tiffCount"], shard_count(entry))
-            key = receipt_key(entry, shard, shard_count(entry))
+        _, etag, _ = verified_archive(client, entry)
+        shards = shard_count(entry)
+        for shard in range(shards):
+            ordinals, groups, keys = shard_groups(entry, shard)
+            key = receipt_key(entry, shard, shards)
             if checked_receipt(client, key, source, ordinals) is None:
-                raise ReleaseError(f"Missing canonical receipt at {key}.")
+                finish_shard(client, source, etag, ordinals, groups, keys, key)
+                if checked_receipt(client, key, source, ordinals) is None:
+                    raise ReleaseError(f"Missing canonical receipt at {key}.")
         index_source(client, entry)
     else:
         raise ReleaseError("Unknown regional staging task.")
