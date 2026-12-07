@@ -72,7 +72,7 @@ async function prepare() {
   if (WORKERS_CI !== '1') return;
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
   const stageArgument = process.argv[2];
-  const stagedSource = /^--stage-regional=(autas|es2b|ukengland|ukscotland|ukwales)$/.exec(stageArgument ?? '')?.[1];
+  const stagedSource = /^--stage-regional=(autas|es2b|ukengland|ukscotland|ukwales|us1kc)$/.exec(stageArgument ?? '')?.[1];
   if (stageArgument !== undefined) {
     assert.ok(stagedSource, 'Workers Builds did not receive an approved staging source.');
     assert.match(WORKERS_CI_BRANCH, new RegExp(`^codex/import-r2-${stagedSource}-(?:0|[1-9][0-9]?)$`),

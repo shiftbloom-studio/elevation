@@ -16,7 +16,7 @@ from regional_sources import load_regional_sources, raster_release, selected_sou
 from transfer_glo30_archive import TransferError, regional_archive, verify_index, verify_metadata
 
 
-STAGING_SHARDS = {"autas": 4, "es2b": 15, "ukengland": 20, "ukscotland": 18, "ukwales": 3}
+STAGING_SHARDS = {"autas": 4, "es2b": 15, "ukengland": 20, "ukscotland": 18, "ukwales": 3, "us1kc": 15}
 
 
 def verified_receipts(client, entry):
