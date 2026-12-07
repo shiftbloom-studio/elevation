@@ -98,7 +98,7 @@ def layout_groups(entry, shard):
     return ordinals, groups, keys
 
 
-def import_groups(client, entry, task, *, verified=None, deadline=None):
+def import_groups(client, entry, task, *, verified=None, deadline=None, packed_keys=None):
     source = entry["source"]
     shards = shard_count(entry)
     shard = task["shard"]
@@ -132,7 +132,7 @@ def import_groups(client, entry, task, *, verified=None, deadline=None):
                     return completed
                 projections, rasters = {}, []
                 for definitions, windows in executor.map(
-                    lambda ordinal: import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=etag),
+                    lambda ordinal: import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=etag, packed_keys=packed_keys),
                     group,
                 ):
                     add_projections(projections, definitions)
@@ -156,6 +156,10 @@ def import_next_pl1(client, entry):
     checkpoints = set()
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
         checkpoints.update(item["Key"] for item in page.get("Contents", []))
+    packed_keys = set()
+    prefix = f"{raster_release(entry)}/rasters/pl1/"
+    for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
+        packed_keys.update(item["Key"] for item in page.get("Contents", []))
     shards = shard_count(entry)
     available_groups = 14
     available_bytes = 4_000_000_000
@@ -181,7 +185,7 @@ def import_next_pl1(client, entry):
             break
         completed = import_groups(client, entry, {
             "shard": shard, "first": chosen[0], "stop": chosen[-1] + 1,
-        }, verified=(archive, etag, rows), deadline=deadline)
+        }, verified=(archive, etag, rows), deadline=deadline, packed_keys=packed_keys)
         if completed < len(chosen):
             break
         available_groups -= completed
