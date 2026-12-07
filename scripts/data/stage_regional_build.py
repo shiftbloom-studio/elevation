@@ -68,11 +68,15 @@ def checked_receipt(client, key, source, ordinals, etag=None):
 
 
 def finish_shard(client, source, etag, ordinals, groups, keys, target):
-    present = set()
-    for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=keys[0].rsplit("/", 1)[0] + "/"):
-        present.update(item["Key"] for item in page.get("Contents", []))
-    if not set(keys).issubset(present):
-        return
+    if keys:
+        prefix = keys[0].rsplit("/", 1)[0] + "/"
+        present = {
+            item["Key"]
+            for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
+            for item in page.get("Contents", [])
+        }
+        if not set(keys).issubset(present):
+            return
     projections, rasters = {}, []
     for key, group in zip(keys, groups, strict=True):
         checkpoint = checked_receipt(client, key, source, group, etag)
