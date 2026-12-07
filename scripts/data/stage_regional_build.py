@@ -147,9 +147,13 @@ def import_groups(client, entry, task, *, verified=None, deadline=None, packed_k
     return completed
 
 
-def import_next_pl1(client, entry):
+def import_next_pl1(client, entry, task):
     if entry["source"] != "pl1":
         raise ReleaseError("The lazy Poland build accepts only PL1.")
+    shards = shard_count(entry)
+    start_shard, stop_shard = task.get("startShard", 0), task.get("stopShard", shards)
+    if type(start_shard) is not int or type(stop_shard) is not int or not 0 <= start_shard < stop_shard <= shards:
+        raise ReleaseError("The PL1 preview needs a valid half-open canonical shard range.")
     deadline = monotonic() + 11 * 60
     archive, etag, rows = verified_archive(client, entry)
     prefix = f"{raster_release(entry)}/shards/bulk-v1/"
@@ -160,10 +164,9 @@ def import_next_pl1(client, entry):
     prefix = f"{raster_release(entry)}/rasters/pl1/"
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
         packed_keys.update(item["Key"] for item in page.get("Contents", []))
-    shards = shard_count(entry)
-    available_groups = 14
-    available_bytes = 4_000_000_000
-    for shard in range(shards):
+    available_groups = 26
+    available_bytes = 8_000_000_000
+    for shard in range(start_shard, stop_shard):
         ordinals, groups, keys = layout_groups(entry, shard)
         target = receipt_key(entry, shard, shards)
         if checked_receipt(client, target, "pl1", ordinals) is not None:
@@ -205,7 +208,7 @@ def run():
     if task["action"] == "pack":
         import_groups(client, entry, task)
     elif task["action"] == "next-pl1":
-        import_next_pl1(client, entry)
+        import_next_pl1(client, entry, task)
     elif task["action"] == "whole":
         verified_archive(client, entry)
         shard = task["shard"]
