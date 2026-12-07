@@ -20,6 +20,7 @@ from packed_raster import FIXED_HEADER, r2_client
 from prepare_ostn15 import UK_SOURCES, verify_grid
 from r2_release import ReleaseError
 from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count
+from stage_regional_index import assemble_index
 from transfer_glo30_archive import BUCKET, TransferError, regional_archive, verify_index, verify_metadata
 
 
@@ -147,9 +148,12 @@ def import_groups(client, entry, task):
 def run():
     task = json.loads(Path(__file__).with_name("stage-regional-build.json").read_bytes())
     entries = load_regional_sources()
+    client = r2_client(Session())
+    if task["action"] in ("stage-release-index", "verify-release-index"):
+        assemble_index(client, task, entries)
+        return
     (source,) = selected_sources(task["source"], entries)
     entry = entries[source]
-    client = r2_client(Session())
     if task["action"] == "pack":
         import_groups(client, entry, task)
     elif task["action"] == "whole":
