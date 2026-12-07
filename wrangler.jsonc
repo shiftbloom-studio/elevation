@@ -7,7 +7,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "keep_vars": true,
-  "build": { "command": "node scripts/verify-live-regional.mjs c91df179-072d-4503-8057-e1c33ffb7484 65" },
+  "build": { "command": "node scripts/verify-live-regional.mjs 1558c017-c4ad-41ff-b9b2-856eb26a9892 66" },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "assets": {
     "directory": "./dist",
@@ -21,7 +21,7 @@
     "US_DATASET_RELEASE": "usgs3dep13-mapterhorn-v1",
     "DE_DATASET_RELEASE": "de-mapterhorn-v1",
     "IS_DATASET_RELEASE": "is-mapterhorn-v1",
-    "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v10"
+    "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v11"
   },
   "ratelimits": [
     { "name": "API_RATE", "namespace_id": "55110003", "simple": { "limit": 600, "period": 10 } }
@@ -34,7 +34,7 @@
       "US_DATASET_RELEASE": "usgs3dep13-mapterhorn-v1",
       "DE_DATASET_RELEASE": "de-mapterhorn-v1",
       "IS_DATASET_RELEASE": "is-mapterhorn-v1",
-      "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v9"
+      "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v10"
     },
     "ratelimits": [
       { "name": "API_RATE", "namespace_id": "55110018", "simple": { "limit": 600, "period": 10 } }
