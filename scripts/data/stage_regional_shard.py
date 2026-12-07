@@ -111,7 +111,7 @@ def stage_part(client, entry, plan, part, *, max_new_groups=None, deadline=None,
             index_source(client, entry)
         return
 
-    prefix = f"{raster_release(entry)}/shards/checkpoints-v1/{plan.shard}-of-{plan.shards}"
+    prefix = checkpoint_prefix(entry, plan)
     new_groups = 0
     with rasterio.Env(GDAL_CACHEMAX=256 * 1024 * 1024), ThreadPoolExecutor(max_workers=workers) as executor:
         for number in range(start, stop):
@@ -136,22 +136,35 @@ def stage_part(client, entry, plan, part, *, max_new_groups=None, deadline=None,
                 new_groups += 1
             print(f"Verified {plan.source} group {number + 1}/{len(groups)} ({len(ordinals)} TIFFs).", flush=True)
 
+    if publish_shard_receipt(client, entry, plan, groups):
+        if all(receipt is not None for receipt in shard_receipts(client, entry, plan)):
+            index_source(client, entry)
+    else:
+        print(f"{plan.source} part {part} complete. Waiting for the remaining checkpoints.", flush=True)
+
+
+def checkpoint_prefix(entry, plan):
+    return f"{raster_release(entry)}/shards/checkpoints-v1/{plan.shard}-of-{plan.shards}"
+
+
+def publish_shard_receipt(client, entry, plan, groups):
+    prefix = checkpoint_prefix(entry, plan)
+    target_key = receipt_key(entry, plan.shard, plan.shards)
+    tiff_count = len(range(plan.shard, plan.tiff_count, plan.shards))
     projections, rasters = {}, []
     for number, ordinals in enumerate(groups):
         group = read_group(client, f"{prefix}/{number}.json", plan.source, ordinals)
         if group is None:
-            print(f"{plan.source} part {part} complete. Waiting for the remaining checkpoints.", flush=True)
-            return
+            return False
         add_projections(projections, group["projections"])
         rasters.extend(group["rasters"])
     # Concurrent finalizers assemble identical bytes in the original shard order.
     publish_json(client, target_key, {
-        "source": plan.source, "tiffCount": len(job), "projections": projections, "rasters": rasters,
+        "source": plan.source, "tiffCount": tiff_count, "projections": projections, "rasters": rasters,
     })
     check_parent_receipt(read_json(client, target_key), plan, plan.shard, target_key)
-    print(f"Verified complete {plan.source} shard {plan.shard + 1}/{plan.shards} ({len(job)} TIFFs).", flush=True)
-    if all(receipt is not None for receipt in shard_receipts(client, entry, plan)):
-        index_source(client, entry)
+    print(f"Verified complete {plan.source} shard {plan.shard + 1}/{plan.shards} ({tiff_count} TIFFs).", flush=True)
+    return True
 
 
 def main():
