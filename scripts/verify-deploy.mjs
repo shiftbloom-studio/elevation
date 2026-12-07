@@ -376,7 +376,22 @@ async function readR2(operation, key, ...range) {
   }
 }
 
-async function verifyPrivateRaster() {
+async function verifyFallbackLookups(request) {
+  const cases = [
+    { latitude: 51.045, longitude: -114.057, elevation: 1050.22 },
+    { latitude: 63.84, longitude: -171.99, elevation: 0 },
+  ];
+  for (const { latitude, longitude, elevation } of cases) {
+    const response = await request(`/api/elevation?lat=${latitude}&lon=${longitude}`);
+    assert.equal(response.status, 200, 'GLO-30 fallback lookup failed.');
+    const result = await response.json();
+    verifyDataset(result, { ...globalDataset, latitude, longitude, unit: 'm' });
+    checkElevation(result, elevation, 0.02);
+    console.log(`Verified ${result.release} fallback at ${latitude}, ${longitude}: ${result.elevation} m.`);
+  }
+}
+
+async function verifyPrivateRaster(fallbackOnly = false) {
   const { default: worker } = await import('../src/worker/index.ts');
   const sizes = new Map();
   const bucket = {
@@ -404,6 +419,7 @@ async function verifyPrivateRaster() {
     ...releaseBindings, TERRAIN: bucket, API_RATE: { limit: async () => ({ success: true }) },
   };
   const request = (path, init) => worker.fetch(new Request(new URL(path, ELEVATION_ORIGIN), init), environment, { waitUntil() {} });
+  if (fallbackOnly) return verifyFallbackLookups(request);
   const metadata = await request('/api');
   assert.equal(metadata.status, 200, 'Metadata lookup against R2 failed.');
   const regionalSources = verifyMetadata(await metadata.json());
@@ -459,5 +475,6 @@ async function verifyDeployment() {
 const [step, operation] = process.argv.slice(2);
 if (step === 'select') await selectReleases(operation);
 else if (step === 'raster') await verifyPrivateRaster();
+else if (step === 'fallback') await verifyPrivateRaster(true);
 else if (step === 'deployed') await verifyDeployment();
-else throw new Error('Expected select, raster, or deployed.');
+else throw new Error('Expected select, raster, fallback, or deployed.');
