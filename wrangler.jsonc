@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "elevation",
+  "account_id": "c1c21fe1727603d87d5d75554b97c994",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-03",
   "workers_dev": false,

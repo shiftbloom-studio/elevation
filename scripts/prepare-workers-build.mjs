@@ -37,11 +37,10 @@ async function prepare() {
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
   if (WORKERS_CI_BRANCH !== 'main') return;
 
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.CF_ACCOUNT_ID;
-  assert.ok(/^[a-f0-9]{32}$/.test(account ?? '') && CLOUDFLARE_API_TOKEN,
-    'Workers Builds is missing the Cloudflare account ID or the Worker deployment token.');
-  assert.ok(R2_BUCKET_EDIT_API_KEY, 'Set the bucket-scoped R2_BUCKET_EDIT_API_KEY as a production build secret.');
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
+  assert.ok(/^[a-f0-9]{32}$/.test(account ?? '') && account === config.account_id && CLOUDFLARE_API_TOKEN,
+    'Workers Builds is missing credentials for the configured Cloudflare account.');
   assert.ok(config.name === 'elevation' && config.vars.GLOBAL_DATASET_RELEASE === 'glo30-mapterhorn-v1',
     'The deployment must bind the GLO-30 fallback.');
   const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars);
@@ -49,7 +48,11 @@ async function prepare() {
   const systemEnv = Object.fromEntries([
     'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
   ].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
-  const r2Env = { ...systemEnv, CF_ACCOUNT_ID: account, R2_BUCKET_EDIT_API_KEY };
+  const r2Env = {
+    ...systemEnv,
+    CF_ACCOUNT_ID: account,
+    R2_BUCKET_EDIT_API_KEY: R2_BUCKET_EDIT_API_KEY ?? CLOUDFLARE_API_TOKEN,
+  };
   const venv = await mkdtemp(join(tmpdir(), 'elevation-workers-builds-'));
   const python = join(venv, 'bin', 'python');
   try {
