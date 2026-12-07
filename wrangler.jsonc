@@ -1,10 +1,13 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "elevation",
+  "account_id": "c1c21fe1727603d87d5d75554b97c994",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-03",
   "workers_dev": false,
   "preview_urls": false,
+  "keep_vars": true,
+  "build": { "command": "node scripts/prepare-workers-build.mjs" },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "assets": {
     "directory": "./dist",
@@ -12,9 +15,31 @@
     "run_worker_first": ["/", "/index.html", "/api", "/api/*"]
   },
   "r2_buckets": [{ "binding": "TERRAIN", "bucket_name": "elevation-at" }],
-  "vars": { "DATASET_RELEASE": "at1-2025-v1" },
+  "vars": {
+    "DATASET_RELEASE": "at1-2025-v1",
+    "GLOBAL_DATASET_RELEASE": "glo30-mapterhorn-v1",
+    "US_DATASET_RELEASE": "usgs3dep13-mapterhorn-v1",
+    "DE_DATASET_RELEASE": "de-mapterhorn-v1",
+    "IS_DATASET_RELEASE": "is-mapterhorn-v1",
+    "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v4"
+  },
   "ratelimits": [
     { "name": "API_RATE", "namespace_id": "55110003", "simple": { "limit": 600, "period": 10 } }
   ],
+  "previews": {
+    "r2_buckets": [{ "binding": "TERRAIN", "bucket_name": "elevation-at" }],
+    "vars": {
+      "DATASET_RELEASE": "at1-2025-v1",
+      "GLOBAL_DATASET_RELEASE": "glo30-mapterhorn-v1",
+      "US_DATASET_RELEASE": "usgs3dep13-mapterhorn-v1",
+      "DE_DATASET_RELEASE": "de-mapterhorn-v1",
+      "IS_DATASET_RELEASE": "is-mapterhorn-v1",
+      "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v1a"
+    },
+    "ratelimits": [
+      { "name": "API_RATE", "namespace_id": "55110018", "simple": { "limit": 600, "period": 10 } }
+    ],
+    "version_metadata": { "binding": "CF_VERSION_METADATA" }
+  },
   "observability": { "enabled": true, "head_sampling_rate": 0.1, "logs": { "invocation_logs": false } }
 }
