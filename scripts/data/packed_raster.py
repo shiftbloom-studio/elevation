@@ -138,10 +138,11 @@ def download_raster(fetch, path, source_key, size, content_range=None):
             time.sleep(2 ** attempt)
 
 
-def download_archive_member(client, archive, key, offset, size, path):
+def download_archive_member(client, archive, key, offset, size, path, *, archive_etag=None):
     interval = f"{offset}-{offset + size - 1}"
     def fetch():
-        return client.get_object(Bucket=BUCKET, Key=archive.key, Range=f"bytes={interval}")
+        condition = {"IfMatch": archive_etag} if archive_etag is not None else {}
+        return client.get_object(Bucket=BUCKET, Key=archive.key, Range=f"bytes={interval}", **condition)
     download_raster(fetch, path, key, size, f"bytes {interval}/{archive.size}")
 
 
