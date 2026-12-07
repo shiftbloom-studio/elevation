@@ -73,6 +73,7 @@ async function prepare() {
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
   const stageArgument = process.argv[2];
   const stagedSource = /^--stage-regional=(autas|es2b|ukengland|ukscotland|ukwales)$/.exec(stageArgument ?? '')?.[1];
+  const requireComplete = process.argv[3] === '--require-complete';
   if (stageArgument !== undefined) {
     assert.ok(stagedSource, 'Workers Builds did not receive an approved staging source.');
     const shard = '(?:0|[1-9][0-9]?)';
@@ -113,7 +114,9 @@ async function prepare() {
     execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
       '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit' });
     if (stagedSource) {
-      execFileSync(python, ['-u', 'scripts/data/stage_archived_regional.py', stagedSource], { env: r2Env, stdio: 'inherit' });
+      const argumentsForStage = ['-u', 'scripts/data/stage_archived_regional.py', stagedSource];
+      if (requireComplete) argumentsForStage.push('--require-complete');
+      execFileSync(python, argumentsForStage, { env: r2Env, stdio: 'inherit' });
       return;
     }
     execFileSync(python, ['scripts/data/import_glo30.py', 'verify'], { env: r2Env, stdio: 'inherit' });
