@@ -21,7 +21,7 @@
     "US_DATASET_RELEASE": "usgs3dep13-mapterhorn-v1",
     "DE_DATASET_RELEASE": "de-mapterhorn-v1",
     "IS_DATASET_RELEASE": "is-mapterhorn-v1",
-    "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v22"
+    "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v23"
   },
   "ratelimits": [
     { "name": "API_RATE", "namespace_id": "55110003", "simple": { "limit": 600, "period": 10 } }
@@ -34,7 +34,7 @@
       "US_DATASET_RELEASE": "usgs3dep13-mapterhorn-v1",
       "DE_DATASET_RELEASE": "de-mapterhorn-v1",
       "IS_DATASET_RELEASE": "is-mapterhorn-v1",
-      "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v21"
+      "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v22"
     },
     "ratelimits": [
       { "name": "API_RATE", "namespace_id": "55110018", "simple": { "limit": 600, "period": 10 } }
