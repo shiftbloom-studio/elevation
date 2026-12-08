@@ -107,6 +107,7 @@ async function main() {
     && Object.keys(expectedBindings).length === 6 && positiveInteger(expectedSourceCount),
     'Production rollout bindings or expected source count are missing.');
   const sources = typeof plan.sources === 'string' ? plan.sources.split(',') : [];
+  const nativeSources = typeof plan.nativeSources === 'string' ? plan.nativeSources.split(',') : [];
   check(plan.release === expectedRegional && sources.length === expectedSourceCount
     && new Set(sources).size === expectedSourceCount && sources.every((id) => /^[a-z0-9]+$/.test(id)),
     'The checked-out rollout plan must identify the expected distinct source IDs.');
@@ -131,6 +132,7 @@ async function main() {
   check(regional?.schema === 1 && regional.dataset === 'mapterhorn-regional' && regional.scope === 'regional'
     && regional.release === expectedRegional && sameSources(regional.sourceIds, sources)
     && sameSources(regional.layers?.map?.((layer) => layer?.id), sources)
+    && sameSources(regional.layers?.filter((layer) => layer?.nativeArchive).map((layer) => layer.id), nativeSources)
     && [regional.tileCount, regional.packedBytes, regional.indexCount].every(positiveInteger),
     'The private R2 regional manifest differs from the expected source inventory.');
   check(global?.schema === 1 && global.dataset === 'glo30' && global.scope === 'global'
