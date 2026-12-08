@@ -1,4 +1,4 @@
-"""Verify the four immutable PL1 canonical receipts before ending the dedicated lane."""
+"""Verify the final immutable PL1 canonical receipts before ending the dedicated lane."""
 
 import os
 import sys
@@ -17,10 +17,10 @@ from stage_regional_shard import ImportPlan, check_parent_receipt
 def verify_receipts(client, entry):
     release = "mh-pl1-8f88a50dad16"
     if entry["source"] != "pl1" or raster_release(entry) != release or shard_count(entry) != 28 or entry["tiffCount"] != 53_330:
-        raise ReleaseError("The PL1 pin does not match the assigned four canonical receipts.")
+        raise ReleaseError("The PL1 pin does not match the assigned final canonical receipts.")
     plan = ImportPlan("pl1", "pl1", shard=0, shards=28, tiff_count=53_330, parts="a")
     missing = []
-    for shard in range(22, 26):
+    for shard in range(27, 28):
         key = receipt_key(entry, shard, plan.shards)
         receipt = read_json(client, key)
         if receipt is None:
@@ -29,11 +29,11 @@ def verify_receipts(client, entry):
             check_parent_receipt(receipt, plan, shard, key)
     if missing:
         raise ReleaseError(f"Missing canonical PL1 receipts in the dedicated lane: {missing}.")
-    print(f"Verified all four assigned {release} shard receipts covering 7,616 TIFFs.", flush=True)
+    print(f"Verified the final assigned {release} shard receipts covering 1,904 TIFFs.", flush=True)
 
 
 def main():
-    if os.environ.get("WORKERS_CI") != "1" or os.environ.get("WORKERS_CI_BRANCH") != "codex/verify-r2-pl1-upper-short":
+    if os.environ.get("WORKERS_CI") != "1" or os.environ.get("WORKERS_CI_BRANCH") != "codex/verify-r2-pl1-last":
         sys.exit("Use the dedicated Workers Builds preview for PL1 assigned-shard verification.")
     try:
         verify_receipts(r2_client(Session()), load_regional_sources()["pl1"])

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 async function stage() {
   const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
-  if (WORKERS_CI !== '1' || WORKERS_CI_BRANCH !== 'codex/verify-r2-pl1-upper-short') {
+  if (WORKERS_CI !== '1' || WORKERS_CI_BRANCH !== 'codex/verify-r2-pl1-last') {
     throw new Error('PL1 verification requires the authorized Workers Builds preview branch.');
   }
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
@@ -23,7 +23,7 @@ async function stage() {
     execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit', timeout: 60_000 });
     execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
       '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit', timeout: 120_000 });
-    execFileSync(python, ['-u', 'scripts/data/verify_pl1_upper_short.py'], {
+    execFileSync(python, ['-u', 'scripts/data/verify_pl1_last.py'], {
       env: {
         ...systemEnv, WORKERS_CI, WORKERS_CI_BRANCH, CF_ACCOUNT_ID: account, R2_BUCKET_EDIT_API_KEY: token,
       },
