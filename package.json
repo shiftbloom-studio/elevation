@@ -18,6 +18,7 @@
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "5.3.0",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "lerc": "4.3.0",
     "maplibre-gl": "6.20.0",
     "proj4": "2.23.0"
   },
