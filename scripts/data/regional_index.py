@@ -13,8 +13,8 @@ import re
 from packed_raster import put_immutable, read_remote
 from r2_release import MANIFEST_MAX_BYTES, ReleaseError
 from regional_grid import RESOLUTION_CORRECTIONS, reviewed_projection
-from regional_sources import raster_release
-from transfer_glo30_archive import BUCKET
+from regional_sources import native_raster_release, raster_release
+from transfer_glo30_archive import BUCKET, regional_archive, verify_metadata
 
 
 WORLD_COLUMNS = 360
@@ -25,6 +25,7 @@ SOURCE_BIN_MAX_BYTES = 48 * 1024 * 1024
 REGIONAL_RELEASE = re.compile(r"mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}")
 VERTICAL_DATUM = re.compile(r"(?:source-defined|EPSG:[1-9]\d{0,7})")
 INDEX_KEY = re.compile(r"(-?\d+)/(-?\d+)(?:/([0-9])/([0-9]))?\.json")
+ARCHIVE_ETAG = re.compile(r'"[a-f0-9]{32}(?:-[1-9][0-9]*)?"')
 
 
 def read_json(client, key, limit=MANIFEST_MAX_BYTES):
@@ -69,16 +70,46 @@ def resolution_key(value):
     return re.sub(r"e-0+", "e-", str(value))
 
 
-def load_descriptors(client, entries, ground_resolution=True):
+def verify_native_archive(client, entry, metadata):
+    archive = regional_archive(entry)
+    if (
+        not isinstance(metadata, dict) or set(metadata) != {"key", "etag", "size"}
+        or metadata["key"] != archive.key or type(metadata["size"]) is not int or metadata["size"] != archive.size
+        or not isinstance(metadata["etag"], str) or not ARCHIVE_ETAG.fullmatch(metadata["etag"])
+    ):
+        raise ReleaseError(f"Invalid native archive declaration for {archive.name}.")
+    head = read_remote(client.head_object, archive.key)
+    if head is None:
+        raise ReleaseError(f"Missing verified native archive for {archive.name}.")
+    verify_metadata(archive, head, metadata["etag"])
+
+
+def load_descriptors(client, entries, ground_resolution=True, *, native_sources=()):
     if not 1 <= len(entries) <= 256:
         raise ReleaseError("Select 1–256 completed regional Mapterhorn sources.")
+    native_sources = set(native_sources)
+    if not native_sources.issubset(entries):
+        raise ReleaseError("Native raster sources must be part of the regional source inventory.")
 
     def read_descriptor(source):
         entry = entries[source]
-        prefix = raster_release(entry)
         if entry.get("hold"):
             raise ReleaseError(f"Regional source {source} is on hold.")
-        return source, prefix, read_json(client, f"{prefix}/source.json")
+        native = source in native_sources
+        prefix = native_raster_release(entry) if native else raster_release(entry)
+        descriptor = read_json(client, f"{prefix}/source.json")
+        layer = descriptor.get("layer")
+        if (
+            descriptor.get("schema") != 1 or not isinstance(layer, dict) or layer.get("id") != source
+            or layer.get("rasterRelease") != prefix or not valid_resolution(layer.get("resolution"))
+            or not all(isinstance(layer.get(field), str) and layer[field] for field in ("producer", "attribution"))
+            or not isinstance(layer.get("verticalDatum"), str) or not VERTICAL_DATUM.fullmatch(layer["verticalDatum"])
+            or ("nativeArchive" in layer) != native
+        ):
+            raise ReleaseError(f"Invalid completed regional source descriptor for {source}.")
+        if native:
+            verify_native_archive(client, entry, layer["nativeArchive"])
+        return source, prefix, descriptor
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         descriptors = list(executor.map(read_descriptor, sorted(entries)))
@@ -89,14 +120,7 @@ def load_descriptors(client, entries, ground_resolution=True):
     coverage = {}
     tile_count = packed_bytes = 0
     for source, prefix, descriptor in descriptors:
-        layer = descriptor.get("layer")
-        if (
-            descriptor.get("schema") != 1 or not isinstance(layer, dict) or layer.get("id") != source
-            or layer.get("rasterRelease") != prefix or not valid_resolution(layer.get("resolution"))
-            or not all(isinstance(layer.get(field), str) and layer[field] for field in ("producer", "attribution"))
-            or not isinstance(layer.get("verticalDatum"), str) or not VERTICAL_DATUM.fullmatch(layer["verticalDatum"])
-        ):
-            raise ReleaseError(f"Invalid completed regional source descriptor for {source}.")
+        layer = descriptor["layer"]
         resolutions = layer.get("resolutions", [layer["resolution"]])
         if not isinstance(resolutions, list) or not 1 <= len(resolutions) <= 32 or not all(map(valid_resolution, resolutions)):
             raise ReleaseError(f"Invalid resolution levels in the regional source descriptor for {source}.")
@@ -265,9 +289,9 @@ def verify_index_inventory(client, release, bins):
     return count
 
 
-def publish_region(client, release, entries):
+def publish_region(client, release, entries, *, native_sources=()):
     valid_release(release)
-    bins, manifest = load_descriptors(client, entries)
+    bins, manifest = load_descriptors(client, entries, native_sources=native_sources)
     with ThreadPoolExecutor(max_workers=8) as executor:
         index_count = sum(executor.map(lambda degree: publish_bin(client, release, degree, bins[degree]), sorted(bins)))
     if index_count != verify_index_inventory(client, release, bins):
@@ -277,7 +301,7 @@ def publish_region(client, release, entries):
     return manifest
 
 
-def verify_region(client, release, all_entries):
+def verify_region(client, release, all_entries, *, native_sources=None):
     valid_release(release)
     manifest = read_json(client, f"{release}/manifest.json")
     sources = manifest.get("sourceIds")
@@ -286,10 +310,20 @@ def verify_region(client, release, all_entries):
         or len(set(sources)) != len(sources)
     ):
         raise ReleaseError("The regional release manifest has an invalid source inventory.")
+    layers = manifest.get("layers")
+    if (not isinstance(layers, list) or len(layers) != len(sources)
+            or any(not isinstance(layer, dict) or layer.get("id") != source for layer, source in zip(layers, sources))):
+        raise ReleaseError("The regional release manifest has an invalid layer inventory.")
+    manifest_native_sources = {layer["id"] for layer in layers if "nativeArchive" in layer}
+    if native_sources is not None and set(native_sources) != manifest_native_sources:
+        raise ReleaseError("The immutable R2 release has a different native source inventory.")
     basis = manifest.get("resolutionBasis")
     if basis is not None and basis != "ground-v1":
         raise ReleaseError("The regional release has an unsupported resolution basis.")
-    bins, expected = load_descriptors(client, {source: all_entries[source] for source in sources}, ground_resolution=basis is not None)
+    bins, expected = load_descriptors(
+        client, {source: all_entries[source] for source in sources}, ground_resolution=basis is not None,
+        native_sources=manifest_native_sources,
+    )
     expected.update(release=release, indexCount=verify_index_inventory(client, release, bins))
     if manifest != expected:
         raise ReleaseError("The regional release manifest does not match the verified source and index inventories.")
