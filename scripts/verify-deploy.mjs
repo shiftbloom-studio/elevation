@@ -140,6 +140,8 @@ function verifyFinerRegional(result, location, previousResolution, regionalSourc
 async function verifyRegionalLookups(request, regionalSources) {
   // Samples read at native cell centers from original Mapterhorn archive members.
   const checks = [
+    { sourceId: "pl1", latitude: 52.4062479644, longitude: 15.6406317457, elevation: 62.97, resolution: 1.0, horizontalCrs: "EPSG:2180" },
+    { sourceId: "esmdt50b", latitude: 38.0728840716, longitude: -6.3333728887, elevation: 744.71, resolution: 0.5, horizontalCrs: "EPSG:3041" },
     { sourceId: "us1ic", latitude: 45.2935910317, longitude: -84.7158408992, elevation: 321.81, resolution: 1, horizontalCrs: "EPSG:26916" },
     { sourceId: "us1lc", latitude: 45.7318460562, longitude: -70.2211174666, elevation: 497.25, resolution: 1, horizontalCrs: "EPSG:26919" },
     { sourceId: "us1cc", latitude: 44.184718673, longitude: -123.4692212758, elevation: 360.01, resolution: 1.0, horizontalCrs: "EPSG:26910" },
