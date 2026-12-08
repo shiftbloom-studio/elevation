@@ -57,6 +57,10 @@ def raster_release(entry):
     return f"mh-{entry['source']}-{entry['md5'][:12]}"
 
 
+def native_raster_release(entry):
+    return f"{raster_release(entry)}-native"
+
+
 def matrix(batch, publication, operation):
     entries = load_regional_sources()
     if operation == "publish-regional":
