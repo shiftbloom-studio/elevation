@@ -123,7 +123,12 @@ def import_groups(client, entry, task):
     disk = shutil.disk_usage(gettempdir()).free
     if largest + MAX_PACKED_BYTES + 512 * 1024**2 > disk:
         raise ReleaseError(f"A {largest:,}-byte TIFF of {source} exceeds this build's available workspace.")
-    worker_limit = 2 if source == "nz" else (8 if largest < 32 * 1024**2 else 4)
+    overlap_usgs = source.startswith("us1") and group_width(entry) in (3, 4)
+    worker_limit = 8 if largest < 32 * 1024**2 else 4
+    if source == "nz":
+        worker_limit = 2
+    elif overlap_usgs:
+        worker_limit = 4
     workers = min(worker_limit, (disk - 512 * 1024**2) // (largest + MAX_PACKED_BYTES))
     print(f"Processing {source} shard {shard + 1}/{shards}, groups {first + 1}–{stop}/{len(groups)}, "
           f"{workers} workers, largest TIFF {largest:,} bytes.", flush=True)
@@ -131,18 +136,62 @@ def import_groups(client, entry, task):
     def pack_tiff(ordinal):
         return import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=etag)
 
-    def pack_group(index, map_tiffs):
-        key, group = keys[index], groups[index]
-        if checked_receipt(client, key, source, group, etag) is None:
-            projections, rasters = {}, []
-            for definitions, windows in map_tiffs(pack_tiff, group):
-                add_projections(projections, definitions)
-                rasters.extend(windows)
-            publish_json(client, key, {
-                "source": source, "tiffCount": len(group), "ordinals": list(group),
-                "archiveEtag": etag, "projections": projections, "rasters": rasters,
-            })
+    def log_group(index):
         print(f"Verified {source} shard {shard + 1}/{shards} group {index + 1}/{len(groups)}.", flush=True)
+
+    def reuse_group(index):
+        if checked_receipt(client, keys[index], source, groups[index], etag) is None:
+            return False
+        log_group(index)
+        return True
+
+    def save_group(index, results):
+        projections, rasters = {}, []
+        for definitions, windows in results:
+            add_projections(projections, definitions)
+            rasters.extend(windows)
+        group = groups[index]
+        publish_json(client, keys[index], {
+            "source": source, "tiffCount": len(group), "ordinals": list(group),
+            "archiveEtag": etag, "projections": projections, "rasters": rasters,
+        })
+        log_group(index)
+
+    def pack_group(index, map_tiffs):
+        if not reuse_group(index):
+            save_group(index, map_tiffs(pack_tiff, groups[index]))
+
+    def pack_usgs_groups(executor, indexes):
+        # Bound both the number of open receipt groups and the disk-heavy TIFF imports.
+        open_groups, pending = {}, {}
+        failure = None
+        while True:
+            if failure is None:
+                while len(open_groups) < 2 and (index := next(indexes, None)) is not None:
+                    if not reuse_group(index):
+                        open_groups[index] = (iter(groups[index]), {})
+                for index, (ordinals, _) in open_groups.items():
+                    for ordinal in islice(ordinals, workers - len(pending)):
+                        pending[executor.submit(pack_tiff, ordinal)] = index, ordinal
+            if not pending:
+                if failure is not None:
+                    raise failure
+                return
+            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in completed:
+                index, ordinal = pending.pop(future)
+                try:
+                    result = future.result()
+                except Exception as error:
+                    # Preserve completed independent groups before propagating the first failure.
+                    if failure is None:
+                        failure = error
+                    continue
+                _, results = open_groups[index]
+                results[ordinal] = result
+                if len(results) == len(groups[index]):
+                    save_group(index, (results[ordinal] for ordinal in groups[index]))
+                    del open_groups[index]
 
     with rasterio.Env(GDAL_CACHEMAX=256 * 1024**2), ThreadPoolExecutor(max_workers=workers) as executor:
         indexes = iter(range(first, stop))
@@ -154,6 +203,8 @@ def import_groups(client, entry, task):
                 for future in completed:
                     future.result()
                 pending.update(executor.submit(pack_group, index, map) for index in islice(indexes, len(completed)))
+        elif overlap_usgs and workers > 1:
+            pack_usgs_groups(executor, indexes)
         else:
             for index in indexes:
                 pack_group(index, executor.map)
