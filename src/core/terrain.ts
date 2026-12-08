@@ -1,4 +1,5 @@
 import proj4 from 'proj4';
+import type { NativeArchive } from './native-raster.ts';
 
 export const TILE_SIZE = 256;
 export const TILE_BYTES = TILE_SIZE * TILE_SIZE * Float32Array.BYTES_PER_ELEMENT;
@@ -51,6 +52,7 @@ export interface TerrainStorage {
   readManifest(release: string): Promise<unknown>;
   readIndex(key: string): Promise<unknown>;
   readTile(key: string, range?: TileRange): Promise<DataView>;
+  readNativeTile(archive: NativeArchive, range: TileRange, nodata: number): Promise<DataView>;
   readHeader(key: string, length: number): Promise<{ header: DataView; size: number }>;
   readRange(key: string, range: TileRange): Promise<DataView>;
 }
@@ -180,21 +182,29 @@ function hasTile(manifest: Manifest, cell: Cell): boolean {
 
 export class TerrainTileCache {
   private readonly tiles = new Map<string, DataView>();
-  private readonly capacity: number;
+  private readonly capacityBytes: number;
+  private bytes = 0;
 
   constructor(capacity = cacheTiles) {
-    this.capacity = capacity;
+    this.capacityBytes = capacity * TILE_BYTES;
   }
 
   async get(key: string, storage: TerrainStorage, range?: TileRange): Promise<DataView> {
     const cacheKey = range ? `${key}/${range.offset}-${range.length}` : key;
-    const tile = this.tiles.get(cacheKey) ?? await storage.readTile(key, range);
-    if (tile.byteLength !== TILE_BYTES) throw new Error('Unexpected terrain tile length');
+    return this.getOrLoad(cacheKey, TILE_BYTES, () => storage.readTile(key, range));
+  }
+
+  async getOrLoad(cacheKey: string, expectedBytes: number, load: () => Promise<DataView>): Promise<DataView> {
+    const tile = this.tiles.get(cacheKey) ?? await load();
+    if (tile.byteLength !== expectedBytes) throw new Error('Unexpected terrain tile length');
+    this.bytes -= this.tiles.get(cacheKey)?.byteLength ?? 0;
     this.tiles.delete(cacheKey);
     this.tiles.set(cacheKey, tile);
-    if (this.tiles.size > this.capacity) {
-      const oldest = this.tiles.keys().next().value;
-      if (oldest !== undefined) this.tiles.delete(oldest);
+    this.bytes += tile.byteLength;
+    for (const [oldest, previous] of this.tiles) {
+      if (this.bytes <= this.capacityBytes) break;
+      this.tiles.delete(oldest);
+      this.bytes -= previous.byteLength;
     }
     return tile;
   }

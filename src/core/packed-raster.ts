@@ -2,19 +2,22 @@ import { TILE_MAX_COMPRESSED_BYTES, TILE_SIZE } from './terrain.ts';
 
 export const PACKED_HEADER_BYTES = 48;
 
-export interface PackedRasterHeader {
+export interface RasterGrid {
   width: number;
   height: number;
   originWest: number;
   originNorth: number;
   xStep: number;
   yStep: number;
-  columns: number;
-  offsets: Uint32Array;
   referenceCode: number;
 }
 
-export function readPackedHeader(header: DataView, size: number, maxDimension: number, magic = 0x47333041): PackedRasterHeader {
+export interface PackedRasterHeader extends RasterGrid {
+  columns: number;
+  offsets: Uint32Array;
+}
+
+export function readRasterGrid(header: DataView, maxDimension: number, magic: number): RasterGrid {
   if (header.byteLength < PACKED_HEADER_BYTES || header.getUint32(0) !== magic) {
     throw new Error('Invalid packed raster header');
   }
@@ -31,8 +34,13 @@ export function readPackedHeader(header: DataView, size: number, maxDimension: n
     throw new Error('Invalid packed raster grid');
   }
 
-  const columns = Math.ceil(width / TILE_SIZE);
-  const rows = Math.ceil(height / TILE_SIZE);
+  return { width, height, originWest, originNorth, xStep, yStep, referenceCode };
+}
+
+export function readPackedHeader(header: DataView, size: number, maxDimension: number, magic = 0x47333041): PackedRasterHeader {
+  const grid = readRasterGrid(header, maxDimension, magic);
+  const columns = Math.ceil(grid.width / TILE_SIZE);
+  const rows = Math.ceil(grid.height / TILE_SIZE);
   const indexLength = rows * columns + 1;
   const headerBytes = PACKED_HEADER_BYTES + indexLength * 4;
   if (header.getUint32(40, true) !== headerBytes || header.byteLength < headerBytes) {
@@ -50,5 +58,5 @@ export function readPackedHeader(header: DataView, size: number, maxDimension: n
   if (offsets[0] !== headerBytes || offsets[offsets.length - 1] !== size) {
     throw new Error('Invalid packed raster object length');
   }
-  return { width, height, originWest, originNorth, xStep, yStep, columns, offsets, referenceCode };
+  return { ...grid, columns, offsets };
 }

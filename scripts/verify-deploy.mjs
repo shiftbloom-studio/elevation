@@ -140,6 +140,7 @@ function verifyFinerRegional(result, location, previousResolution, regionalSourc
 async function verifyRegionalLookups(request, regionalSources) {
   // Samples read at native cell centers from original Mapterhorn archive members.
   const checks = [
+    { sourceId: "us1ea", latitude: 34.1894121305, longitude: -108.9924928535, elevation: 2298.85, resolution: 1, horizontalCrs: "EPSG:26912" },
     { sourceId: "es2a", latitude: 42.2071204777, longitude: 0.226381377, elevation: 448.65, resolution: 2, horizontalCrs: "EPSG:4326" },
     { sourceId: "fi", latitude: 61.7778431813, longitude: 27.9458659995, elevation: 116.83, resolution: 2.0, horizontalCrs: "EPSG:3067" },
     { sourceId: "swissalti3d", latitude: 46.4117936489, longitude: 6.4827051547, elevation: 372.12, resolution: 0.5, horizontalCrs: "EPSG:2056" },
@@ -384,7 +385,7 @@ async function verifyLookups(request, regionalSources) {
 async function readR2(operation, key, ...range) {
   try {
     const args = ['scripts/data/read_smoke_r2.py', operation, key, ...range.map(String)];
-    const { stdout } = await command('python', args, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_100_000 });
+    const { stdout } = await command('python', args, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_300_000 });
     return stdout;
   } catch (error) {
     const detail = error.stderr?.toString().trim() || (error.killed ? 'Command timed out.' : 'Command failed.');
@@ -400,9 +401,14 @@ async function verifyPrivateRaster() {
     async get(key, options) {
       assert.match(key, /^[a-z0-9][a-z0-9/_.-]+$/);
       const releaseObject = Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`));
-      const regionalObject = MAPTERHORN_DATASET_RELEASE && /^mh-[a-z0-9]+-[a-f0-9]{12}\//.test(key);
+      const regionalObject = MAPTERHORN_DATASET_RELEASE && /^mh-[a-z0-9]+-[a-f0-9]{12}(?:-native)?\//.test(key);
+      const etag = options?.onlyIf?.etagMatches;
+      const nativeArchive = MAPTERHORN_DATASET_RELEASE &&
+        /^sources\/[a-z0-9]{2,30}\/[a-f0-9]{32}\.tar$/.test(key);
       const ostn15Grid = MAPTERHORN_DATASET_RELEASE && key === 'mh-grid-ostn15/grid.gshift';
-      assert.ok(releaseObject || regionalObject || ostn15Grid);
+      assert.ok(releaseObject || regionalObject || ostn15Grid || nativeArchive);
+      if (nativeArchive) assert.match(etag, /^[a-f0-9]{32}(?:-[1-9]\d*)?$/);
+      else assert.equal(etag, undefined);
       if (!sizes.has(key)) {
         const size = Number((await readR2('stat', key)).toString().trim());
         assert.ok(Number.isSafeInteger(size) && size > 0, `Missing R2 object ${key}.`);
@@ -411,10 +417,11 @@ async function verifyPrivateRaster() {
       const size = sizes.get(key);
       const { offset, length } = options?.range ?? { offset: 0, length: size };
       const count = Math.min(length, size - offset);
-      assert.ok(count > 0 && count <= 1_000_000, `Invalid smoke test range for ${key}.`);
-      const bytes = await readR2('range', key, offset, count, size);
+      assert.ok(count > 0 && count <= (nativeArchive ? 1_200_000 : 1_000_000), `Invalid smoke test range for ${key}.`);
+      const bytes = nativeArchive ? await readR2('range', key, offset, count, size, `"${etag}"`)
+        : await readR2('range', key, offset, count, size);
       assert.equal(bytes.byteLength, count);
-      return { size, body: new Blob([bytes]).stream() };
+      return { size, etag, body: new Blob([bytes]).stream() };
     },
   };
   const environment = {
