@@ -220,7 +220,19 @@ def run():
         return
     (source,) = selected_sources(task["source"], entries)
     entry = entries[source]
-    if task["action"] == "pack":
+    if task["action"] == "native-pack":
+        from stage_native_lerc import stage_native_shard
+
+        parts = task["parts"]
+        if not isinstance(parts, list) or not 1 <= len(parts) <= 64:
+            raise ReleaseError("Expected a bounded set of native TIFF intervals.")
+        for shard, first, stop in parts:
+            stage_native_shard(client, entry, shard, shard_count(entry), first=first, stop=stop)
+    elif task["action"] == "native-index":
+        from stage_native_lerc import index_native_source
+
+        index_native_source(client, entry)
+    elif task["action"] == "pack":
         import_groups(client, entry, task)
     elif task["action"] == "whole":
         verified_archive(client, entry)
