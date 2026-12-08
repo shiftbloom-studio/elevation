@@ -48,6 +48,12 @@ def prepare(previous_release):
     sources = selected_sources(plan["sources"], entries)
     indexes = selected_sources(plan["indexes"], entries) if plan.get("indexes") else ()
     imports = selected_sources(plan["imports"], entries) if plan.get("imports") else ()
+    native_selection = plan.get("nativeSources", "")
+    if not isinstance(native_selection, str) or native_selection.strip() == "pilot":
+        raise ReleaseError("The native source selection must be a comma-separated list of source IDs.")
+    native_sources = set(selected_sources(native_selection, entries)) if native_selection else set()
+    if not native_sources.issubset(sources):
+        raise ReleaseError("Native raster sources must be part of the planned release.")
     if not set(indexes).issubset(sources):
         raise ReleaseError("The indexed sources must be part of the planned release.")
     if not set(imports).issubset(indexes):
@@ -64,11 +70,13 @@ def prepare(previous_release):
 
     if read_remote(client.head_object, f"{release}/manifest.json") is None:
         for source in imports:
-            import_staged_source(client, entries[source])
+            if source not in native_sources:
+                import_staged_source(client, entries[source])
         for source in indexes:
-            index_source(client, entries[source])
-        publish_region(client, release, {source: entries[source] for source in sources})
-    published = verify_region(client, release, entries)
+            if source not in native_sources:
+                index_source(client, entries[source])
+        publish_region(client, release, {source: entries[source] for source in sources}, native_sources=native_sources)
+    published = verify_region(client, release, entries, native_sources=native_sources)
     if set(published["sourceIds"]) != set(sources):
         raise ReleaseError("The immutable R2 release has a different source inventory.")
 

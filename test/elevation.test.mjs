@@ -259,16 +259,91 @@ function workerFixture(globalRelease, degrees, us, germany, iceland, regional) {
     TERRAIN: {
       async get(key, options) {
         const range = options?.range;
-        reads.push({ key, range });
+        const onlyIf = options?.onlyIf;
+        reads.push(onlyIf ? { key, range, onlyIf } : { key, range });
         const data = objects.get(key);
         if (!data) return null;
+        const etag = regional?.archiveEtags?.get(key);
+        if (onlyIf && onlyIf.etagMatches !== etag) return { size: data.length, etag };
         const bytes = range ? data.subarray(range.offset, range.offset + range.length) : data;
-        return { body: new Blob([bytes]).stream(), size: data.length };
+        return { body: new Blob([bytes]).stream(), size: data.length, etag };
       },
     },
   };
   return { request: (request) => worker.fetch(request, env, {}), reads };
 }
+
+test('samples an ETag-pinned native LERC block and uses GLO-30 over a sparse block', async () => {
+  const regionalRelease = 'mapterhorn-regional-native-fixture';
+  const globalRelease = 'glo30-native-fixture';
+  const source = 'nativefixture';
+  const md5 = '10'.repeat(16);
+  const rasterRelease = `mh-${source}-${md5.slice(0, 12)}-native`;
+  const archiveKey = `sources/${source}/${md5}.tar`;
+  const etag = 'ef'.repeat(16) + '-2';
+  // GDAL lossless LERC, one synthetic 512×512 tile containing the Float32 value 123.456.
+  const block = Buffer.from('TGVyYzIgBAAAAH91FEcAAgAAAAIAAAEAAAAAAAQACAAAAEYAAAAGAAAAAAAAAAAAAAAAAAAgL91eQAAAACAv3V5AAAAAAA==', 'base64');
+  const memberOffset = 2 ** 32 + 1024;
+  const blockOffset = memberOffset + 16;
+  const archive = {
+    length: memberOffset + 1024,
+    subarray(start, end) {
+      assert.deepEqual([start, end], [blockOffset, blockOffset + block.length]);
+      return block;
+    },
+  };
+  const header = Buffer.alloc(72 + 2 * 12);
+  header.write('G30L');
+  header.writeUInt16LE(1024, 4);
+  header.writeUInt16LE(512, 6);
+  header.writeDoubleLE(1, 16);
+  header.writeDoubleLE(1 / 1024, 24);
+  header.writeDoubleLE(1 / 1024, 32);
+  header.writeUInt32LE(header.length, 40);
+  header.writeUInt32LE(4326, 44);
+  header.writeBigUInt64LE(BigInt(memberOffset), 48);
+  header.writeBigUInt64LE(512n, 56);
+  header.writeDoubleLE(-9999, 64);
+  header.writeBigUInt64LE(16n, 72);
+  header.writeUInt32LE(block.length, 80);
+
+  const coverage = Buffer.alloc(8100);
+  const degree = 90 * 360 + 180;
+  coverage[degree >> 3] |= 1 << (degree & 7);
+  const regional = {
+    release: regionalRelease,
+    layers: [{
+      id: source, rasterRelease, resolution: 1, producer: 'Fixture',
+      verticalDatum: 'source-defined', attribution: 'https://mapterhorn.com/attribution/',
+      nativeArchive: { key: archiveKey, etag: `"${etag}"`, size: archive.length },
+    }],
+    coverage: { 1: coverage.toString('base64') },
+    projections: { 4326: { definition: '+proj=longlat +datum=WGS84 +no_defs', geographic: true } },
+    indexes: [['0/0', { rasters: [[source, 0, 0, 0.5, 1, 1, 1024, 512, null, 0.3048, 0]] }]],
+    objects: [[`${rasterRelease}/rasters/${source}/0.g30l`, header], [archiveKey, archive]],
+    archiveEtags: new Map([[archiveKey, etag]]),
+  };
+  const degrees = [[0, 0, packDegree(0, 0, [[225, 75, 4.5]])]];
+  const valid = { latitude: 0.75, longitude: 0.25 };
+  const sparse = { latitude: 0.75, longitude: 0.75 };
+  const { request, reads } = workerFixture(globalRelease, degrees, undefined, undefined, undefined, regional);
+  const response = await request(batch([valid, sparse, valid]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.equal(results[0].sourceId, source);
+  assert.equal(results[0].elevation, 37.63);
+  assert.equal(results[0].resolution, 1);
+  assert.equal(results[1].dataset, 'glo30');
+  assert.equal(results[1].elevation, 4.5);
+  assert.deepEqual(results[2], results[0]);
+  assert.deepEqual(reads.filter(({ key }) => key === archiveKey), [{
+    key: archiveKey, range: { offset: blockOffset, length: block.length }, onlyIf: { etagMatches: etag },
+  }]);
+
+  const changed = { ...regional, release: `${regionalRelease}-changed`, archiveEtags: new Map([[archiveKey, 'other']]) };
+  const changedFixture = workerFixture(globalRelease, degrees, undefined, undefined, undefined, changed);
+  assert.equal((await changedFixture.request(batch([valid]))).status, 503);
+});
 
 test('invalidates API validators when an active raster changes even if the point still uses the same source', async () => {
   const before = workerFixture('previous-global-release', []);

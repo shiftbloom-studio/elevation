@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import os
+import re
 import sys
 
 from botocore.config import Config
@@ -28,13 +29,19 @@ def main():
         print(client.head_object(Bucket=BUCKET, Key=key)["ContentLength"])
         return
 
-    start, count, size = map(int, range_arguments)
-    if operation != "range" or not 1 <= count <= MANIFEST_MAX_BYTES or not 0 <= start <= size - count:
+    start, count, size = map(int, range_arguments[:3])
+    etag = range_arguments[3] if len(range_arguments) == 4 else None
+    limit = 1_200_000 if etag else MANIFEST_MAX_BYTES
+    if (operation != "range" or len(range_arguments) not in (3, 4)
+            or not 1 <= count <= limit or not 0 <= start <= size - count
+            or (etag and not re.fullmatch(r'"[a-f0-9]{32}(?:-[1-9]\d*)?"', etag))):
         raise ReleaseError("Invalid smoke-test range.")
     interval = f"{start}-{start + count - 1}"
-    result = client.get_object(Bucket=BUCKET, Key=key, Range=f"bytes={interval}")
+    condition = {"IfMatch": etag} if etag else {}
+    result = client.get_object(Bucket=BUCKET, Key=key, Range=f"bytes={interval}", **condition)
     with closing(result["Body"]) as body:
-        if result.get("ContentRange") != f"bytes {interval}/{size}" or result["ContentLength"] != count:
+        if (result.get("ContentRange") != f"bytes {interval}/{size}" or result["ContentLength"] != count
+                or (etag and result.get("ETag") != etag)):
             raise ReleaseError("Unexpected R2 range response.")
         data = body.read(count + 1)
     if len(data) != count:

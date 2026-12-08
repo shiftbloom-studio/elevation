@@ -2,7 +2,9 @@ import proj4 from 'proj4';
 import type { Converter } from 'proj4';
 import { BRITISH_NATIONAL_GRID, projectOstn15 } from './ostn15.ts';
 import { PACKED_HEADER_BYTES, readPackedHeader } from './packed-raster.ts';
-import type { PackedRasterHeader } from './packed-raster.ts';
+import type { PackedRasterHeader, RasterGrid } from './packed-raster.ts';
+import { NATIVE_TILE_BYTES, NATIVE_TILE_SIZE, nativeRasterHeaderLength, parseNativeArchive, readNativeRasterHeader } from './native-raster.ts';
+import type { NativeArchive, NativeRasterHeader } from './native-raster.ts';
 import { forEachTile, isRecord, readCell, RELEASE_PATTERN, TerrainTileCache, TILE_SIZE } from './terrain.ts';
 import type { DatasetMetadata, Location, TerrainProvenance, TerrainSource, TerrainStorage, TileRange } from './terrain.ts';
 
@@ -73,6 +75,7 @@ interface Layer {
   attribution: string;
   priority: number;
   rasterRelease: string;
+  nativeArchive?: NativeArchive;
   name?: string;
   region?: string;
   license?: string;
@@ -111,6 +114,7 @@ interface Raster {
 }
 
 type RasterIndex = { rasters: Raster[] } | { children: Uint8Array };
+type ProjectedRasterHeader = PackedRasterHeader | NativeRasterHeader;
 
 interface RasterGroup {
   raster: Raster;
@@ -125,6 +129,7 @@ interface BlockGroup {
   valueScale: number;
   valueOffset: number;
   points: { index: number; cellIndex: number }[];
+  native?: { archive: NativeArchive; nodata: number };
 }
 
 function parseManifest(value: unknown, release: string, options: ProjectedOptions): Manifest {
@@ -152,6 +157,8 @@ function parseManifest(value: unknown, release: string, options: ProjectedOption
     }
     layers.set(id, {
       id, resolution, resolutions, verticalDatum, producer, attribution, priority, rasterRelease,
+      nativeArchive: options.regional && layer.nativeArchive !== undefined
+        ? parseNativeArchive(layer.nativeArchive, id, rasterRelease) : undefined,
       name: typeof layer.name === 'string' ? layer.name : undefined,
       region: typeof layer.region === 'string' ? layer.region : undefined,
       license: typeof layer.license === 'string' ? layer.license : undefined,
@@ -284,7 +291,7 @@ function hasBit(coverage: Uint8Array, bit: number) {
   return (coverage[bit >> 3] & (1 << (bit & 7))) !== 0;
 }
 
-function eastwardDistance(easting: number, header: PackedRasterHeader, geographic: boolean, rowRotation: number) {
+function eastwardDistance(easting: number, header: RasterGrid, geographic: boolean, rowRotation: number) {
   const distance = easting - header.originWest;
   if (!geographic) return distance;
   const westShift = Math.min(0, header.height * rowRotation);
@@ -328,7 +335,7 @@ export class ProjectedTerrain {
   private manifest?: Manifest;
   private readonly pendingManifests = new WeakMap<TerrainStorage, Promise<Manifest>>();
   private readonly indexes = new Map<string, RasterIndex>();
-  private readonly headers = new Map<string, PackedRasterHeader>();
+  private readonly headers = new Map<string, ProjectedRasterHeader>();
   private readonly tiles = new TerrainTileCache(32);
 
   constructor(dataset: keyof typeof projectedDatasets, release: string) {
@@ -395,11 +402,13 @@ export class ProjectedTerrain {
   private async getHeader(key: string, raster: Raster, manifest: Manifest, storage: TerrainStorage) {
     let result = this.headers.get(key);
     if (!result) {
-      const blockCount = Math.ceil(raster.width / TILE_SIZE) * Math.ceil(raster.height / TILE_SIZE);
-      const length = PACKED_HEADER_BYTES + (blockCount + 1) * 4;
+      const { width, height, layer: { nativeArchive } } = raster;
+      const length = nativeArchive ? nativeRasterHeaderLength(width, height)
+        : PACKED_HEADER_BYTES + (Math.ceil(width / TILE_SIZE) * Math.ceil(height / TILE_SIZE) + 1) * 4;
       if (length > maxHeaderBytes) throw new Error('Projected terrain raster index is too large');
       const { header, size } = await storage.readHeader(key, length);
-      result = readPackedHeader(header, size, maxRasterDimension, projectedMagic);
+      result = nativeArchive ? readNativeRasterHeader(header, size, maxRasterDimension, nativeArchive)
+        : readPackedHeader(header, size, maxRasterDimension, projectedMagic);
     }
     if (result.width !== raster.width || result.height !== raster.height || !manifest.projections.has(result.referenceCode) ||
         (!this.options.regional && (Math.abs(result.xStep - raster.layer.resolution) > stepTolerance ||
@@ -471,7 +480,8 @@ export class ProjectedTerrain {
       for (const [index, rasters] of candidates.entries()) {
         if (elevations[index] !== null || attempt >= rasters.length) continue;
         const raster = rasters[attempt];
-        const key = `${raster.layer.rasterRelease}/rasters/${raster.layer.id}/${raster.member}.g30`;
+        const extension = raster.layer.nativeArchive ? 'g30l' : 'g30';
+        const key = `${raster.layer.rasterRelease}/rasters/${raster.layer.id}/${raster.member}.${extension}`;
         const group = groups.get(key) ?? { raster, points: [] };
         group.points.push(index);
         groups.set(key, group);
@@ -489,6 +499,9 @@ export class ProjectedTerrain {
           : (projection.converter ??= proj4('EPSG:4326', projection.definition));
         const source = { sourceId: raster.layer.id, horizontalCrs: projection.label };
         const { rowRotation, columnRotation, verticalDatum, valueScale, valueOffset } = raster;
+        const nativeTile = raster.layer.nativeArchive && 'nodata' in header
+          ? { archive: raster.layer.nativeArchive, nodata: header.nodata } : undefined;
+        const tileSize = 'memberOffset' in header ? NATIVE_TILE_SIZE : TILE_SIZE;
         const determinant = header.xStep * header.yStep + rowRotation * columnRotation;
         if (!Number.isFinite(determinant) || determinant <= 0) throw new Error('Invalid projected terrain affine');
         for (const index of points) {
@@ -506,25 +519,39 @@ export class ProjectedTerrain {
           // A geographic index bounding box is broader than the projected raster footprint.
           if (x < 0 || x >= header.width || y < 0 || y >= header.height) continue;
 
-          const block = Math.floor(y / TILE_SIZE) * header.columns + Math.floor(x / TILE_SIZE);
-          const offset = header.offsets[block];
-          const length = header.offsets[block + 1] - offset;
+          const block = Math.floor(y / tileSize) * header.columns + Math.floor(x / tileSize);
+          const relativeOffset = header.offsets[block];
+          const length = 'lengths' in header ? header.lengths[block] : header.offsets[block + 1] - relativeOffset;
           if (!length) continue;
+          const offset = 'memberOffset' in header ? header.memberOffset + relativeOffset : relativeOffset;
           const blockKey = `${key}/${block}`;
           const group = blocks.get(blockKey) ?? {
-            key, range: { offset, length }, points: [], verticalDatum, valueScale, valueOffset, provenance: source,
+            key, range: { offset, length }, points: [], verticalDatum, valueScale, valueOffset, provenance: source, native: nativeTile,
           };
-          const cellIndex = (y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE;
+          const cellIndex = (y % tileSize) * tileSize + x % tileSize;
           group.points.push({ index, cellIndex });
           blocks.set(blockKey, group);
         }
       });
 
-      await forEachTile(blocks, async (_, { key, range, points, verticalDatum, provenance: source, valueScale, valueOffset }) => {
-        const tile = await this.tiles.get(key, storage, range);
+      await forEachTile(blocks, async (blockKey, { key, range, points, verticalDatum, provenance: source, valueScale, valueOffset, native }) => {
+        const tile = native ? await this.tiles.getOrLoad(blockKey, NATIVE_TILE_BYTES,
+          () => storage.readNativeTile(native.archive, range, native.nodata))
+          : await this.tiles.get(key, storage, range);
         for (const { index, cellIndex } of points) {
-          for (let byte = 0; byte < 4; byte++) sample.setUint8(byte, tile.getUint8(cellIndex + byte * blockCells));
-          elevations[index] = readCell(sample, 0, valueScale, valueOffset);
+          if (native) {
+            const byteOffset = cellIndex * Float32Array.BYTES_PER_ELEMENT;
+            if (valueScale === 1 && valueOffset === 0) {
+              elevations[index] = readCell(tile, byteOffset);
+            } else {
+              // The packed importer applies scale and offset before storing a Float32 sample.
+              sample.setFloat32(0, tile.getFloat32(byteOffset, true) * valueScale + valueOffset, true);
+              elevations[index] = readCell(sample, 0);
+            }
+          } else {
+            for (let byte = 0; byte < 4; byte++) sample.setUint8(byte, tile.getUint8(cellIndex + byte * blockCells));
+            elevations[index] = readCell(sample, 0, valueScale, valueOffset);
+          }
           verticalDatums[index] = verticalDatum;
           provenance[index] = source;
         }
