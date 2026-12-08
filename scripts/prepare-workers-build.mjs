@@ -73,7 +73,7 @@ async function prepare() {
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
   const bulk = process.argv[2] === '--stage-bulk';
   if (bulk) {
-    assert.match(WORKERS_CI_BRANCH, /^codex\/import-r2-bulk-[1-6]$/, 'Bulk staging requires the assigned preview branch.');
+    assert.match(WORKERS_CI_BRANCH, /^codex\/import-r2-bulk-(?:[1-9]|1[0-2])$/, 'Bulk staging requires the assigned preview branch.');
   } else if (WORKERS_CI_BRANCH !== 'main') return;
 
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
