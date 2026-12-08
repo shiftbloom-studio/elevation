@@ -16,8 +16,8 @@ DEGREES_PER_BATCH = 24
 PREVIEW_BUDGET_SECONDS = 10 * 60
 
 
-def check_published_region(client, release, expected, entries):
-    manifest = verify_region(client, release, entries)
+def check_published_region(client, release, expected, entries, native_sources):
+    manifest = verify_region(client, release, entries, native_sources=native_sources)
     if manifest["sourceIds"] != sorted(expected):
         raise ReleaseError(f"Unexpected regional source inventory at {release}.")
     return manifest
@@ -30,17 +30,20 @@ def assemble_index(client, task, entries):
     if release == previous:
         raise ReleaseError("The target release must have a different immutable R2 prefix.")
     sources = selected_sources(task["sources"], entries)
+    native_sources = selected_sources(task["nativeSources"], entries) if task.get("nativeSources") else ()
+    if not set(native_sources).issubset(sources):
+        raise ReleaseError("Native sources must be part of the staged regional release.")
     if task["action"] == "verify-release-index":
-        check_published_region(client, release, sources, entries)
+        check_published_region(client, release, sources, entries, native_sources)
         return
     if read_remote(client.head_object, f"{release}/manifest.json") is not None:
-        check_published_region(client, release, sources, entries)
+        check_published_region(client, release, sources, entries, native_sources)
         return
 
     active = verify_region(client, previous, entries)
     if not set(active["sourceIds"]).issubset(sources):
         raise ReleaseError("The staged release would remove an active regional source.")
-    bins, manifest = load_descriptors(client, {source: entries[source] for source in sources})
+    bins, manifest = load_descriptors(client, {source: entries[source] for source in sources}, native_sources=native_sources)
     degrees = sorted(bins)
     batches = [degrees[offset:offset + DEGREES_PER_BATCH] for offset in range(0, len(degrees), DEGREES_PER_BATCH)]
     identity = hashlib.sha256(encode_json({"manifest": manifest, "degrees": degrees})).hexdigest()
@@ -80,4 +83,4 @@ def assemble_index(client, task, entries):
         raise ReleaseError("The staged regional index count differs from the verified checkpoint inventory.")
     manifest.update(release=release, indexCount=index_count)
     put_json(client, f"{release}/manifest.json", encode_json(manifest))
-    check_published_region(client, release, sources, entries)
+    check_published_region(client, release, sources, entries, native_sources)
