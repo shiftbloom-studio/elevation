@@ -12,6 +12,7 @@ import zlib
 
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from deflate import gzip_compress
 import numpy as np
 from rasterio.windows import Window
 
@@ -78,8 +79,11 @@ def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg
                 block.fill(np.nan)
                 block[:cells.shape[0], :cells.shape[1]] = cells
                 # Byte planes keep the Float32 bits and compress their repeated high bytes together.
-                data = block.view("u1").reshape(-1, 4).T if horizontal_epsg is not None else block
-                payload = zlib.compress(data.tobytes(), level=1, wbits=31)
+                if horizontal_epsg is not None:
+                    planes = block.view("u1").reshape(-1, 4).T
+                    payload = gzip_compress(planes.tobytes(), 1)
+                else:
+                    payload = zlib.compress(block.tobytes(), level=1, wbits=31)
                 if len(payload) > MAX_BLOCK_BYTES:
                     raise ReleaseError(f"Unexpected compressed block size in {raster.name}.")
                 output.write(payload)

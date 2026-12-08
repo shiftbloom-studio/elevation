@@ -1,7 +1,7 @@
 """Pack a bounded set of native TIFFs from a verified private R2 archive."""
 
-from concurrent.futures import ThreadPoolExecutor
-from itertools import chain
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from itertools import chain, islice
 import json
 from pathlib import Path
 import re
@@ -123,25 +123,40 @@ def import_groups(client, entry, task):
     disk = shutil.disk_usage(gettempdir()).free
     if largest + MAX_PACKED_BYTES + 512 * 1024**2 > disk:
         raise ReleaseError(f"A {largest:,}-byte TIFF of {source} exceeds this build's available workspace.")
-    workers = min(8 if largest < 32 * 1024**2 else 4, max(1, (disk - 512 * 1024**2) // (largest + MAX_PACKED_BYTES)))
+    worker_limit = 2 if source == "nz" else (8 if largest < 32 * 1024**2 else 4)
+    workers = min(worker_limit, (disk - 512 * 1024**2) // (largest + MAX_PACKED_BYTES))
     print(f"Processing {source} shard {shard + 1}/{shards}, groups {first + 1}–{stop}/{len(groups)}, "
           f"{workers} workers, largest TIFF {largest:,} bytes.", flush=True)
+
+    def pack_tiff(ordinal):
+        return import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=etag)
+
+    def pack_group(index, map_tiffs):
+        key, group = keys[index], groups[index]
+        if checked_receipt(client, key, source, group, etag) is None:
+            projections, rasters = {}, []
+            for definitions, windows in map_tiffs(pack_tiff, group):
+                add_projections(projections, definitions)
+                rasters.extend(windows)
+            publish_json(client, key, {
+                "source": source, "tiffCount": len(group), "ordinals": list(group),
+                "archiveEtag": etag, "projections": projections, "rasters": rasters,
+            })
+        print(f"Verified {source} shard {shard + 1}/{shards} group {index + 1}/{len(groups)}.", flush=True)
+
     with rasterio.Env(GDAL_CACHEMAX=256 * 1024**2), ThreadPoolExecutor(max_workers=workers) as executor:
-        for index in range(first, stop):
-            key, group = keys[index], groups[index]
-            if checked_receipt(client, key, source, group, etag) is None:
-                projections, rasters = {}, []
-                for definitions, windows in executor.map(
-                    lambda ordinal: import_tiff(client, archive, entry, ordinal, rows[ordinal], archive_etag=etag),
-                    group,
-                ):
-                    add_projections(projections, definitions)
-                    rasters.extend(windows)
-                publish_json(client, key, {
-                    "source": source, "tiffCount": len(group), "ordinals": list(group),
-                    "archiveEtag": etag, "projections": projections, "rasters": rasters,
-                })
-            print(f"Verified {source} shard {shard + 1}/{shards} group {index + 1}/{len(groups)}.", flush=True)
+        indexes = iter(range(first, stop))
+        if source == "nz" and workers > 1:
+            # NZ groups contain one large TIFF each. Commit finished groups as their workers free up.
+            pending = {executor.submit(pack_group, index, map) for index in islice(indexes, workers)}
+            while pending:
+                completed, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in completed:
+                    future.result()
+                pending.update(executor.submit(pack_group, index, map) for index in islice(indexes, len(completed)))
+        else:
+            for index in indexes:
+                pack_group(index, executor.map)
     finish_shard(client, source, etag, ordinals, groups, keys, target)
 
 
