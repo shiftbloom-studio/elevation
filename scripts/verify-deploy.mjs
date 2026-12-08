@@ -140,6 +140,12 @@ function verifyFinerRegional(result, location, previousResolution, regionalSourc
 async function verifyRegionalLookups(request, regionalSources) {
   // Samples read at native cell centers from original Mapterhorn archive members.
   const checks = [
+    { sourceId: "nz", latitude: -42.6327359354, longitude: 173.2924243307, elevation: 163.35, resolution: 1.0, horizontalCrs: "EPSG:2193" },
+    { sourceId: "us1dc", latitude: 45.9103626711, longitude: -118.3539648198, elevation: 441.82, resolution: 1, horizontalCrs: "EPSG:26911" },
+    { sourceId: "us1ec", latitude: 43.1116935052, longitude: -109.0950404591, elevation: 1995.16, resolution: 1, horizontalCrs: "EPSG:26912" },
+    { sourceId: "us1fa", latitude: 35.1967987884, longitude: -104.5057782307, elevation: 1421.71, resolution: 1, horizontalCrs: "EPSG:26913" },
+    { sourceId: "us1fc", latitude: 47.6212488631, longitude: -106.2644446032, elevation: 677.1, resolution: 1, horizontalCrs: "EPSG:26913" },
+    { sourceId: "us1kb", latitude: 40.7671725977, longitude: -72.9266412789, elevation: 10.67, resolution: 1, horizontalCrs: "EPSG:26918" },
     { sourceId: "us1gc", latitude: 43.8458509448, longitude: -98.3158809296, elevation: 412.76, resolution: 1, horizontalCrs: "EPSG:26914" },
     { sourceId: "us1hc", latitude: 46.6341818964, longitude: -92.0202789794, elevation: 209.77, resolution: 1, horizontalCrs: "EPSG:26915" },
     { sourceId: "us1cb", latitude: 42.5800906041, longitude: -121.7205919484, elevation: 1307.36, resolution: 1, horizontalCrs: "EPSG:26910" },
