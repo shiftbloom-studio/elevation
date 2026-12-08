@@ -25,8 +25,9 @@ def verify_complete(client, entry):
     registered_bins, summary = load_descriptors(client, {source: entry})
     layer, = summary['layers']
     levels = layer.get('resolutions', [layer['resolution']])
-    if layer['resolution'] != 1 or levels != [1]:
-        raise ReleaseError('The PL1 descriptor must expose only the native 1 m grid.')
+    if 1 not in levels or layer['resolution'] != min(levels):
+        raise ReleaseError('The PL1 descriptor must include the native 1 m grid and its finest configured level.')
+    recorded_levels = set()
     sizes, expected_bins = {}, defaultdict(list)
     for shard, receipt in enumerate(shard_receipts(client, entry, plan)):
         for record, size in receipt['rasters']:
@@ -38,8 +39,11 @@ def verify_complete(client, entry):
                     or type(size) is not int or not FIXED_HEADER.size < size <= MAX_PACKED_BYTES):
                 raise ReleaseError(f'Invalid or repeated member {member} in PL1 canonical receipt {shard}.')
             sizes[member] = size
+            recorded_levels.add(record[13])
             for degree in degree_bins(record[2:6]):
                 expected_bins[degree].append(record)
+    if recorded_levels != set(levels):
+        raise ReleaseError('The PL1 descriptor resolution levels differ from the actual packed receipts.')
     if summary['tileCount'] != len(sizes) or summary['packedBytes'] != sum(sizes.values()) or set(registered_bins) != set(expected_bins):
         raise ReleaseError('The PL1 descriptor differs from the canonical receipt inventory.')
     for degree, records in expected_bins.items():
