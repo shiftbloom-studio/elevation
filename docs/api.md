@@ -20,6 +20,8 @@ German results report the state reference. Most sources use DHHN2016 (EPSG:7837)
 
 Additional Mapterhorn regional releases group their sources by cell size. For example, `mapterhorn-0-5m` identifies 0.5 m cells. The metadata `sources` lists the native dataset names, regions, producers and attribution for that resolution. The API returns the archive's ID in `sourceId` and the native projection in `horizontalCrs`. When several resolutions cover a point, the API tries the finest valid cell first.
 
+The Greenland surface model (`dkgreenland`) reports a 2 m output grid. Its source resolution varies across the ArcticDEM, GIMP and TREx inputs. The producer uses resampled TREx values where the models disagree and reports errors on some steep peaks. [Greenland surface elevation model](https://dataforsyningen.dk/data/hjdemodel-grnland)
+
 ## Single location
 
 ```sh
