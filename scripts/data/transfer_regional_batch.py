@@ -5,6 +5,7 @@ import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import ctypes as C
 from ctypes.util import find_library
 import hashlib
@@ -21,8 +22,8 @@ from r2_objects import put_immutable, r2_client, read_remote
 from r2_release import ReleaseError
 from regional_sources import load_regional_sources
 from transfer_glo30_archive import (
-    BUCKET, MAX_INDEX_BYTES, MIB, TAR_BLOCK, TarIndex, TransferError, index_metadata,
-    md5, regional_archive, source_range, verify_index, verify_metadata,
+    BUCKET, MAX_INDEX_BYTES, MIB, TAR_BLOCK, TarIndex, TransferError, archive_parts, index_metadata,
+    md5, read_existing_part, regional_archive, source_range, verify_index, verify_metadata,
 )
 
 
@@ -148,20 +149,30 @@ def multipart(client, archive, initialize, start_key):
 
     live = sessions()
     if not live and initialize:
-        # Only the winner creates an MPU. A lost Create response is discovered by
-        # listing the next time. An ambiguous initialization never starts a duplicate.
-        try:
-            client.put_object(Bucket=BUCKET, Key=start_key, Body=uuid.uuid4().hex.encode("ascii"), IfNoneMatch="*")
-        except ClientError as error:
-            if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
-                raise
-            live = sessions()
+        # Fence initialization retries, including a lost CreateMultipartUpload response.
+        # R2's modification time also lets a later run reclaim a crashed initializer.
+        claim = uuid.uuid4().hex.encode("ascii")
+        existing = read_remote(client.head_object, start_key)
+        if existing is None:
+            condition = {"IfNoneMatch": "*"}
+        elif datetime.now(timezone.utc) - existing["LastModified"] > timedelta(minutes=10):
+            condition = {"IfMatch": existing["ETag"]}
         else:
+            condition = None
+        if condition is not None:
+            try:
+                client.put_object(Bucket=BUCKET, Key=start_key, Body=claim, **condition)
+            except ClientError as error:
+                if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (409, 412):
+                    raise
+            else:
+                live = sessions()
+                if not live and read_remote(client.head_object, archive.key) is None:
+                    result = client.create_multipart_upload(
+                        Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata=archive.object_metadata)
+                    live = [result["UploadId"]]
+        if not live:
             live = sessions()
-            if not live:
-                result = client.create_multipart_upload(
-                    Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata=archive.object_metadata)
-                live = [result["UploadId"]]
     if len(live) != 1:
         raise TransferError(f"{archive.name}: expected one live multipart upload; found {len(live)}.")
     return live[0]
@@ -220,20 +231,25 @@ def read_part(client, archive, upload_id, number, part_bytes, previous_etag):
     return data, expected
 
 
-def finish_index(client, archive, archive_head, prefix):
+def finish_index(client, archive, archive_head, prefix, part_bytes, workers):
     etag = archive_head["ETag"]
     verify_metadata(archive, archive_head, etag)
     index_head = read_remote(client.head_object, archive.index_key)
     if index_head is None:
-        ready = stored_bytes(client, f"{prefix}/verified-index-{etag.strip(chr(34))}.json")
+        version = etag.strip('"')
+        ready = stored_bytes(client, f"{prefix}/verified-index-{version}.json")
         if ready is None:
-            raise TransferError(f"{archive.name}: complete archive has no validated staged index. Run the archive index verifier.")
+            # Older archives can predate resumable transfers. Rebuild from the complete R2 object.
+            def read_range(_, start, end):
+                return read_existing_part(client, archive, etag, start, end)
+
+            _, _, ready = archive_parts(archive, read_range, part_bytes, workers)
         immutable(client, archive.index_key, ready, index_metadata(ready, etag))
         index_head = client.head_object(Bucket=BUCKET, Key=archive.index_key)
     verify_index(client, archive, index_head, etag)
 
 
-def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, context, index):
+def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, context, index, workers):
     checksum, sha256 = (instance.hexdigest() for instance in context)
     if checksum != archive.md5 or (archive.sha256 and sha256 != archive.sha256):
         raise TransferError(f"{archive.name}: pinned whole-file checksum mismatch.")
@@ -261,7 +277,8 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
         raise TransferError("Unexpected extra multipart part or duplicate TIFF in final archive.")
     data = index.finish()
     expected = f'"{composite.hexdigest()}-{count}"'
-    immutable(client, f"{prefix}/verified-index-{expected.strip(chr(34))}.json", data, index_metadata(data, expected))
+    version = expected.strip('"')
+    immutable(client, f"{prefix}/verified-index-{version}.json", data, index_metadata(data, expected))
     try:
         result = client.complete_multipart_upload(
             Bucket=BUCKET, Key=archive.key, UploadId=upload_id, IfNoneMatch="*", MultipartUpload={"Parts": parts})
@@ -272,7 +289,7 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
             raise
     head = client.head_object(Bucket=BUCKET, Key=archive.key)
     verify_metadata(archive, head, expected)
-    finish_index(client, archive, head, prefix)
+    finish_index(client, archive, head, prefix, part_bytes, workers)
     print(f"{archive.name}: verified all {archive.size} bytes, MD5 {checksum}, SHA-256 {sha256}, and {len(index.rows)} TIFFs.")
 
 
@@ -283,7 +300,7 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
     prefix = f"transfer-regional-v1/{archive.name}/{archive.md5}"
     head = read_remote(client.head_object, archive.key)
     if head is not None:
-        finish_index(client, archive, head, prefix)
+        finish_index(client, archive, head, prefix, part_bytes, workers)
         return True
     library = checked_crypto()
     upload_id = multipart(client, archive, initialize, f"{prefix}/initialization")
@@ -331,7 +348,7 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
             etags = []
             print(f"{archive.name}: checkpoint {number}/{count} at {index.position} bytes.", flush=True)
     if stop == count:
-        verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index)
+        verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index, workers)
         return True
     return False
 
@@ -343,6 +360,7 @@ def main():
     parser.add_argument("--groups", type=int, default=16, help="Four multipart parts per group.")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
+    parser.add_argument("--require-complete", action="store_true", help="Require a verified archive and TIFF index after the batch.")
     args = parser.parse_args()
     if (not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= 16
             or args.workers * args.part_mib > 2048):
@@ -350,6 +368,8 @@ def main():
     try:
         archive = regional_archive(load_regional_sources()[args.source])
         complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)
+        if args.require_complete and not complete:
+            raise TransferError(f"{archive.name}: further batches are required for completion.")
         print(f"{archive.name}: {'complete' if complete else 'more batches required'}.", flush=True)
     except (KeyError, ValueError, TransferError, ReleaseError) as error:
         parser.exit(1, f"Transfer stopped: {error}\n")

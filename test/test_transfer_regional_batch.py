@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
@@ -24,6 +25,7 @@ class FakeR2:
         self.parts = {}
         self.ids = ["original"]
         self.writes = []
+        self.modified = {}
         self.new_uploads = 0
         self.completions = 0
         self.fail_key = None
@@ -46,20 +48,28 @@ class FakeR2:
         if Key not in self.objects:
             raise error(404)
         data, etag, metadata = self.objects[Key]
-        return {"ContentLength": len(data), "ETag": etag, "Metadata": metadata}
+        return {"ContentLength": len(data), "ETag": etag, "Metadata": metadata,
+                "LastModified": self.modified.get(Key, datetime.now(timezone.utc))}
 
     def get_object(self, *, Key, IfMatch=None, **args):
         head = self.head_object(Key=Key)
         if IfMatch and IfMatch != head["ETag"]:
             raise error(412)
-        return {**head, "Body": io.BytesIO(self.objects[Key][0])}
+        data = self.objects[Key][0]
+        if "Range" in args:
+            start, end = map(int, args["Range"].removeprefix("bytes=").split("-"))
+            head["ContentRange"] = f"bytes {start}-{end}/{len(data)}"
+            data = data[start:end + 1]
+            head["ContentLength"] = len(data)
+        return {**head, "Body": io.BytesIO(data)}
 
-    def put_object(self, *, Key, Body, IfNoneMatch, Metadata=None, **args):
-        assert IfNoneMatch == "*"
+    def put_object(self, *, Key, Body, IfNoneMatch=None, IfMatch=None, Metadata=None, **args):
+        assert bool(IfMatch) != bool(IfNoneMatch)
         if self.fail_key and self.fail_key in Key:
             raise RuntimeError("Injected interruption")
-        if Key in self.objects:
+        if IfMatch and (Key not in self.objects or self.objects[Key][1] != IfMatch) or IfNoneMatch and Key in self.objects:
             raise error(412)
+        self.modified[Key] = datetime.now(timezone.utc)
         self.objects[Key] = (Body, quoted(Body), Metadata or {})
         return {"ETag": quoted(Body)}
 
@@ -119,6 +129,13 @@ class RegionalTransferTests(unittest.TestCase):
             return self.data[start:end + 1]
         with patch.object(batch, "source_range", read):
             return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize)
+
+    def test_rebuilds_an_index_of_a_completed_legacy_archive_from_r2(self):
+        self.s3.objects[self.archive.key] = (self.data, quoted(self.data), self.archive.object_metadata)
+        self.assertTrue(self.advance())
+        self.assertFalse(self.reads)
+        self.assertFalse(self.s3.new_uploads)
+        self.assertEqual(len(json.loads(self.s3.objects[self.archive.index_key][0])), 3)
 
     def test_normal_archive_command_reuses_incomplete_regional_upload(self):
         import transfer_glo30_archive as command
@@ -186,6 +203,17 @@ class RegionalTransferTests(unittest.TestCase):
             self.advance(initialize=True)
         self.assertEqual(self.s3.writes, [])
         self.assertEqual(self.s3.new_uploads, 0)
+
+    def test_failed_initializer_can_be_reclaimed_after_its_lease(self):
+        self.s3.ids = []
+        prefix = f"transfer-regional-v1/{self.archive.name}/{self.archive.md5}"
+        key = f"{prefix}/initialization"
+        self.s3.put_object(Key=key, Body=b"old", IfNoneMatch="*")
+        with self.assertRaisesRegex(TransferError, "found 0"):
+            self.advance(initialize=True)
+        self.s3.modified[key] = datetime.now(timezone.utc) - timedelta(minutes=11)
+        self.assertTrue(self.advance(100, initialize=True))
+        self.assertEqual(self.s3.new_uploads, 1)
 
     def test_only_explicit_initializer_creates_a_new_upload(self):
         self.s3.ids = []
