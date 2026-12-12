@@ -14,6 +14,8 @@ let command;
 if (job.action === 'fill') {
   assert.ok(Number.isInteger(job.first) && Number.isInteger(job.last));
   command = ['scripts/data/fill_regional_archive_parts.py', job.source, String(job.first), String(job.last)];
+} else if (['native-stage', 'native-index'].includes(job.action)) {
+  command = ['scripts/data/stage_recovery_native.py', 'scripts/data/archive-job.json'];
 } else {
   assert.equal(job.action, 'archive');
   assert.ok(Number.isInteger(job.groups) && job.groups >= 1 && job.groups <= 2500);

@@ -1,0 +1,60 @@
+"""Stage native TIFF locators from a verified archive and verify a completed source index."""
+
+import json
+from pathlib import Path
+import sys
+
+from botocore.session import Session
+
+from packed_raster import r2_client
+from r2_release import ReleaseError
+from regional_sources import load_regional_sources, selected_sources, shard_count
+from stage_native_lerc import index_native_source, native_group_count, stage_native_shard
+
+
+def native_intervals(entry, first, stop):
+    """Translate a half-open checkpoint range to disjoint canonical shard intervals."""
+    shards = shard_count(entry)
+    if type(first) is not int or type(stop) is not int or not 0 <= first < stop:
+        raise ValueError("Invalid native checkpoint interval.")
+    intervals = []
+    offset = 0
+    for shard in range(shards):
+        count = native_group_count(entry, shard, shards)
+        start, end = max(first, offset) - offset, min(stop, offset + count) - offset
+        if start < end:
+            intervals.append((shard, start, end))
+        offset += count
+    if stop > offset:
+        raise ValueError("Native checkpoint interval extends beyond the source.")
+    return intervals
+
+
+def run_job(job):
+    entries = load_regional_sources()
+    (source,) = selected_sources(job["source"], entries)
+    entry = entries[source]
+    index = job["action"] == "native-index"
+    keys = {"action", "source", "snapshot"} if index else {"action", "source", "snapshot", "first", "stop"}
+    if set(job) != keys or job["snapshot"] != entry["md5"]:
+        raise ValueError("Native job must identify the exact approved archive snapshot.")
+    if not index and job["action"] != "native-stage":
+        raise ValueError("Unknown native staging operation.")
+    # Validate the task before opening an authenticated connection.
+    intervals = [] if index else native_intervals(entry, job["first"], job["stop"])
+    client = r2_client(Session())
+    if index:
+        # Re-read all shard receipts and compare every R2 locator name and size.
+        # Immutable writes also verify any preexisting bins and source descriptor.
+        index_native_source(client, entry, recheck=True)
+    else:
+        for shard, start, end in intervals:
+            stage_native_shard(client, entry, shard, shard_count(entry), first=start, stop=end)
+
+
+if __name__ == "__main__":
+    try:
+        job_path, = sys.argv[1:]
+        run_job(json.loads(Path(job_path).read_bytes()))
+    except (OSError, ValueError, ReleaseError) as error:
+        raise SystemExit(str(error))

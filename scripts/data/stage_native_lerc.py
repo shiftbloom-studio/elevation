@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import hashlib
 import math
 import re
@@ -50,7 +51,9 @@ def verified_native_archive(client, entry):
     return archive, {"key": archive.key, "etag": etag, "size": archive.size}
 
 
+@lru_cache(maxsize=1)
 def verified_native_rows(client, archive, etag):
+    # A bounded build can process several shards of the same immutable snapshot.
     index_head = client.head_object(Bucket=BUCKET, Key=archive.index_key)
     rows = verify_index(client, archive, index_head, etag)
     if any(not ARCHIVE_NAME.fullmatch(row[0]) for row in rows):
@@ -306,7 +309,7 @@ def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None):
     print(f"Verified completed native shard {key}.", flush=True)
 
 
-def index_native_source(client, entry):
+def index_native_source(client, entry, *, recheck=False):
     """Publish the native source descriptor and degree bins from complete shard receipts."""
     archive, archive_info = verified_native_archive(client, entry)
     source = archive.name
@@ -317,8 +320,9 @@ def index_native_source(client, entry):
         layer = previous.get("layer", {})
         if layer.get("id") != source or layer.get("rasterRelease") != release or layer.get("nativeArchive") != archive_info:
             raise ReleaseError(f"Invalid existing native source descriptor at {descriptor_key}.")
-        print(f"Verified completed native source index for {source}.", flush=True)
-        return
+        if not recheck:
+            print(f"Verified completed native source index for {source}.", flush=True)
+            return
 
     bins = defaultdict(list)
     resolutions = set()
