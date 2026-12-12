@@ -14,7 +14,7 @@ from import_regional import MEMBER_STRIDE, add_projections, degree_bins, publish
 from packed_raster import put_immutable
 from r2_release import ReleaseError
 from regional_grid import raster_layout, usgs_survey_year, window_envelope
-from regional_sources import native_raster_release, shard_count
+from regional_sources import native_raster_release, shard_count, source_attribution
 from transfer_glo30_archive import BUCKET, read_existing_part, regional_archive, verify_index, verify_metadata
 
 
@@ -338,6 +338,7 @@ def index_native_source(client, entry):
     count, header_bytes = len(expected), sum(expected.values())
     if not count:
         raise ReleaseError(f"{source} has no eligible native LERC cells.")
+    print(f"Verified {shards} canonical native receipts for {source}; checking {count:,} R2 locators.", flush=True)
     root = f"{release}/rasters/{source}/"
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=root):
         for obj in page.get("Contents", []):
@@ -346,14 +347,20 @@ def index_native_source(client, entry):
                 raise ReleaseError(f"Unexpected native TIFF header at {obj['Key']}.")
     if expected:
         raise ReleaseError(f"R2 is missing {len(expected):,} native TIFF headers for {source}.")
-    bin_keys = []
-    for (south, west), records in sorted(bins.items()):
+    print(f"Verified {count:,} R2 locators for {source}; publishing {len(bins):,} native degree bins.", flush=True)
+
+    def publish_bin(item):
+        (south, west), records = item
         key = f"{release}/bins/{south}/{west}.json"
         publish_json(client, key, {"rasters": sorted(records, key=lambda record: record[1])})
-        bin_keys.append([south, west, key])
+        return [south, west, key]
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        # map preserves degree order. A failed immutable write prevents descriptor publication.
+        bin_keys = list(executor.map(publish_bin, sorted(bins.items())))
     layer = {
         "id": source, "name": entry["name"], "region": entry["region"], "producer": entry["producer"],
-        "attribution": f"{entry['producer']}, {entry['license']}, via Mapterhorn. {entry['licenseUrl']}",
+        "attribution": source_attribution(entry),
         "verticalDatum": entry.get("verticalDatum", "source-defined"), "rasterRelease": release,
         "resolution": min(resolutions), "resolutions": sorted(resolutions), "nativeArchive": archive_info,
     }

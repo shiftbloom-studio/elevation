@@ -53,6 +53,10 @@ def shard_count(entry):
     return min(48, max(1, math.ceil(entry["size"] / 8_000_000_000)))
 
 
+def source_attribution(entry):
+    return entry.get("attribution") or f"{entry['producer']}, {entry['license']}, via Mapterhorn. {entry['licenseUrl']}"
+
+
 def raster_release(entry):
     return f"mh-{entry['source']}-{entry['md5'][:12]}"
 

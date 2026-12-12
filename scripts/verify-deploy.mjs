@@ -138,6 +138,7 @@ function verifyFinerRegional(result, location, previousResolution, regionalSourc
 }
 
 async function verifyRegionalLookups(request, regionalSources) {
+  const referenceCells = JSON.parse(await readFile(new URL('./data/recovery-reference-cells.json', import.meta.url), 'utf8'));
   // Samples read at native cell centers from original Mapterhorn archive members.
   const checks = [
     { sourceId: "se", latitude: 55.4062667465, longitude: 12.8727687522, elevation: 5.32, resolution: 1.0, horizontalCrs: "EPSG:3006" },
@@ -202,6 +203,8 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'ukengland', latitude: 53.53039929111773, longitude: -2.736152390133053, elevation: 118.17, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
+    { sourceId: 'dkgreenland', latitude: 76.3509579568, longitude: -40.7085253227, elevation: 2728.19, resolution: 2, horizontalCrs: 'EPSG:3184' },
+    ...referenceCells,
   ].filter(({ sourceId }) => regionalSources.has(sourceId));
   const sampleBatchSize = 16;
   for (let start = 0; start < checks.length; start += sampleBatchSize) {
@@ -405,12 +408,15 @@ async function readR2(operation, key, ...range) {
 }
 
 async function verifyPrivateRaster() {
+  const plan = JSON.parse(await readFile(new URL('./data/workers-regional-release.json', import.meta.url), 'utf8'));
+  const checkWave = plan.requireStaged === true && plan.release === MAPTERHORN_DATASET_RELEASE;
   const { default: worker } = await import('../src/worker/index.ts');
   const sizes = new Map();
   const bucket = {
     async get(key, options) {
       assert.match(key, /^[a-z0-9][a-z0-9/_.-]+$/);
-      const releaseObject = Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`));
+      const releaseObject = Object.values(releaseBindings).some((release) => release && key.startsWith(`${release}/`))
+        || (checkWave && key.startsWith(`${plan.previousRelease}/`));
       const regionalObject = MAPTERHORN_DATASET_RELEASE && /^mh-[a-z0-9]+-[a-f0-9]{12}(?:-native)?\//.test(key);
       const etag = options?.onlyIf?.etagMatches;
       const nativeArchive = MAPTERHORN_DATASET_RELEASE &&
@@ -442,6 +448,41 @@ async function verifyPrivateRaster() {
   assert.equal(metadata.status, 200, 'Metadata lookup against R2 failed.');
   const regionalSources = verifyMetadata(await metadata.json());
   await verifyClientCache(request, '/api', metadata, 'private, no-cache');
+  if (checkWave) {
+    const references = JSON.parse(await readFile(new URL('./data/recovery-reference-cells.json', import.meta.url), 'utf8'));
+    const additions = plan.indexes.split(',');
+    const points = references.filter(({ sourceId }) => additions.includes(sourceId));
+    assert.deepEqual(points.map(({ sourceId }) => sourceId).sort(), [...additions].sort());
+    const previous = { ...environment, MAPTERHORN_DATASET_RELEASE: plan.previousRelease };
+    const lookup = (env, point) => worker.fetch(new Request(new URL(
+      `/api/elevation?lat=${point.latitude}&lon=${point.longitude}`, ELEVATION_ORIGIN)), env, { waitUntil() {} });
+    // Group by release to preserve the same Worker-side caches as production.
+    const before = [];
+    for (const point of points) {
+      const response = await lookup(previous, point);
+      const baseline = await response.json();
+      if (response.status === 404) {
+        assert.equal(baseline.error?.code, 'NO_DATA');
+        before.push(null);
+      } else {
+        assert.equal(response.status, 200);
+        before.push(baseline);
+      }
+    }
+    for (const [i, point] of points.entries()) {
+      const response = await lookup(environment, point);
+      assert.equal(response.status, 200);
+      const value = await response.json();
+      verifyDataset(value, { sourceId: point.sourceId, release: plan.release, resolution: point.resolution,
+        horizontalCrs: point.horizontalCrs, verticalDatum: point.verticalDatum, unit: 'm' });
+      checkElevation(value, point.elevation, 0.02);
+      const baseline = before[i];
+      assert.ok(baseline === null || (Number.isFinite(baseline.elevation) && baseline.resolution > value.resolution),
+        `Expected a finer grid or newly covered measured cell for ${point.sourceId}.`);
+      console.log(`Verified ${point.sourceId}, ${baseline?.resolution ?? 'uncovered'} → ${value.resolution} m: `
+        + `${ELEVATION_ORIGIN}/api/elevation?lat=${point.latitude}&lon=${point.longitude}`);
+    }
+  }
   await verifyLookups(request, regionalSources);
   console.log('Verified private client cache headers and 304 responses for metadata and elevation.');
   console.log('Verified the Worker API against the private R2 release data.');

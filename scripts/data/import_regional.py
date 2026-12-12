@@ -22,7 +22,7 @@ from projected_import import archive_rows, sheet_metadata
 from r2_release import ReleaseError
 from regional_grid import raster_layout, usgs_survey_year, window_envelope
 from regional_index import publish_region, verify_region
-from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count
+from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count, source_attribution
 from rwanda_reference import rwanda_reference, rwanda_window_mask, validate_rwanda_alignment
 from transfer_glo30_archive import BUCKET, TransferError, regional_archive
 
@@ -238,7 +238,7 @@ def index_source(client, entry):
         bin_keys.append([south, west, key])
     layer = {
         "id": source, "name": entry["name"], "region": entry["region"], "producer": entry["producer"],
-        "attribution": f"{entry['producer']}, {entry['license']}, via Mapterhorn. {entry['licenseUrl']}",
+        "attribution": source_attribution(entry),
         "verticalDatum": entry.get("verticalDatum", "source-defined"), "rasterRelease": release,
         "resolution": min(resolutions), "resolutions": sorted(resolutions),
     }
@@ -247,6 +247,15 @@ def index_source(client, entry):
         "tileCount": count, "packedBytes": packed_bytes,
     })
     print(f"Verified regional source {source}: {count:,} sheets and {packed_bytes:,} packed bytes.")
+
+
+def native_publication_sources(selected, extra, entries):
+    plan = json.loads(Path(__file__).with_name("workers-regional-release.json").read_bytes())
+    retained = set(filter(None, plan.get("nativeSources", "").split(","))).intersection(selected)
+    additional = set(selected_sources(extra, entries)) if extra else set()
+    if not additional.issubset(selected):
+        raise ReleaseError("Additional native sources must be in the requested release.")
+    return retained | additional
 
 
 def main():
@@ -260,6 +269,7 @@ def main():
     publish_cmd = commands.add_parser("publish")
     publish_cmd.add_argument("--release", required=True)
     publish_cmd.add_argument("--sources", required=True)
+    publish_cmd.add_argument("--native-sources", default="", help="Additional sources with verified native R2 indexes")
     commands.add_parser("verify").add_argument("--release", required=True)
     args = parser.parse_args()
     if args.command in ("publish", "verify") and not re.fullmatch(REGIONAL_RELEASE, args.release):
@@ -279,7 +289,8 @@ def main():
                 index_source(client, entry)
         elif args.command == "publish":
             selected = {source: entries[source] for source in selected_sources(args.sources, entries)}
-            publish_region(client, args.release, selected)
+            native = native_publication_sources(selected, args.native_sources, entries)
+            publish_region(client, args.release, selected, native_sources=native)
         else:
             verify_region(client, args.release, entries)
     except (ReleaseError, TransferError, ValueError) as error:

@@ -69,6 +69,8 @@ def prepare(previous_release):
         verify_grid(client)
 
     if read_remote(client.head_object, f"{release}/manifest.json") is None:
+        if plan.get("requireStaged"):
+            raise ReleaseError(f"Missing staged regional release {release}. Resume the regional index preview.")
         for source in imports:
             if source not in native_sources:
                 import_staged_source(client, entries[source])
