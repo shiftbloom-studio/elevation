@@ -34,7 +34,7 @@ try {
   execFileSync('python3', ['-m', 'venv', directory], { stdio: 'inherit', env: base });
   execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', '-r',
     'scripts/data/requirements.txt'], { stdio: 'inherit', env: base });
-  if (job.action === 'archive' && job.source === 'us1ha') {
+  if (job.action === 'archive' && ['us1ha', 'us1ib'].includes(job.source)) {
     try {
       const start = job.startGroup * 4 * 128 * 1024 ** 2;
       const preferred = execFileSync(python, ['scripts/data/measure_archive_origins.py', job.source, String(start)],
