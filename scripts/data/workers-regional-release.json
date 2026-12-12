@@ -1,14 +1,14 @@
 {
-  "previousRelease": "mapterhorn-regional-v31",
-  "previousVersion": "77ea13cb-be58-4a57-a3d5-dd54caf44478",
-  "previousCommit": "f91bd2c9c1109e0f36a28c77e313ed5255c2f74f",
-  "release": "mapterhorn-regional-v32",
+  "previousRelease": "mapterhorn-regional-v32",
+  "previousVersion": "a2efcdd8-7058-445b-a4ea-4a3f46c07131",
+  "previousCommit": "6fd8670e73095538853973a6e861b2b0f21e301b",
+  "release": "mapterhorn-regional-v33",
   "requireStaged": true,
-  "indexes": "us1db,us1eb,us1ia,us1ja",
-  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,autas,beflanders,bewallonie,cahrdem2,chzh,cy,cz,dk,dkfaroe,ee,es2a,es2b,es2c,es5a,es5b,es5c,es5d,esmdt50b,esmdt50c,esmdt50d,fi,frhd2154e,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,frrgealti1guiana,frrgealti1mayotte,frrgealti1stpm,frrgealti5guiana,itaosta,itbozen,itlombardia,itpiemonte,itsardegnacostiera,itsardegnaurban,itsicily,ittrentino,lu,nlahn5lowresfilled,nlcaribischa,nlcaribischb,nlcaribischc,no,nosvalbard,nz,pl1,pl5,pt,ptmadeira,ro,rw,se,si,sk,swissalti3d,tinitaly,ukengland,ukscotland,ukwales,us1aa,us1ba,us1ca,us1cb,us1cc,us1da,us1db,us1dc,us1ea,us1eb,us1ec,us1fa,us1fc,us1gc,us1hc,us1ia,us1ic,us1ja,us1jc,us1ka,us1kb,us1kc,us1la,us1lb,us1lc,us1ma",
-  "nativeSources": "cahrdem2,no,nz,pt,se,us1cb,us1db,us1dc,us1ea,us1eb,us1ec,us1fa,us1fc,us1gc,us1hc,us1ia,us1ja,us1kb",
+  "indexes": "dkgreenland,esmdt50a,us1fb",
+  "sources": "aalv,aatw,at10,atburgenland,atkaernten,atoberoesterreich,atsalzburg,au5a,au5b,au5c,au5d,au5e,au5f,au5g,au5h,au5i,autas,beflanders,bewallonie,cahrdem2,chzh,cy,cz,dk,dkfaroe,dkgreenland,ee,es2a,es2b,es2c,es5a,es5b,es5c,es5d,esmdt50a,esmdt50b,esmdt50c,esmdt50d,fi,frhd2154e,frhd2975,frhd5490,frrgealti1caribbean,frrgealti1corse,frrgealti1guiana,frrgealti1mayotte,frrgealti1stpm,frrgealti5guiana,itaosta,itbozen,itlombardia,itpiemonte,itsardegnacostiera,itsardegnaurban,itsicily,ittrentino,lu,nlahn5lowresfilled,nlcaribischa,nlcaribischb,nlcaribischc,no,nosvalbard,nz,pl1,pl5,pt,ptmadeira,ro,rw,se,si,sk,swissalti3d,tinitaly,ukengland,ukscotland,ukwales,us1aa,us1ba,us1ca,us1cb,us1cc,us1da,us1db,us1dc,us1ea,us1eb,us1ec,us1fa,us1fb,us1fc,us1gc,us1hc,us1ia,us1ic,us1ja,us1jc,us1ka,us1kb,us1kc,us1la,us1lb,us1lc,us1ma",
+  "nativeSources": "cahrdem2,dkgreenland,esmdt50a,no,nz,pt,se,us1cb,us1db,us1dc,us1ea,us1eb,us1ec,us1fa,us1fb,us1fc,us1gc,us1hc,us1ia,us1ja,us1kb",
   "previousIndexCompiler": {
-    "regional_index.py": "37b099f39f981dab984c9808b84fd98ee2e1277f64a59fad4934993691d6768c",
+    "regional_index.py": "56c232ca414703225a94be30107ad66ea680437218a191caa53687095d4fdba6",
     "regional_grid.py": "e25537f193c82698abe2b954cfed653b81c710334e0006be41b6c1f32b942dfd",
     "r2_release.py": "685ec9b2427d8622a8382fa5a9df6bb230c1e5a73c3619905cbda72df137c7c6"
   }

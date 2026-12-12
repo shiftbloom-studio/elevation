@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { appendFile, readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { readR2 } from './read-smoke-r2.mjs';
 
 const {
   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DATASET_SCOPE, DATASET_RELEASE,
@@ -10,7 +9,6 @@ const {
   IS_DATASET_RELEASE, IS_RELEASE, MAPTERHORN_DATASET_RELEASE, MAPTERHORN_RELEASE,
   ELEVATION_ORIGIN, GITHUB_ENV, WRANGLER_OUTPUT_FILE_PATH,
 } = process.env;
-const command = promisify(execFile);
 const austrianDataset = { dataset: 'at1', release: DATASET_RELEASE, resolution: 1, verticalDatum: 'EPSG:9274' };
 const usDataset = { dataset: 'usgs3dep13', release: US_DATASET_RELEASE, resolution: 10 };
 const globalDataset = { dataset: 'glo30', release: GLOBAL_DATASET_RELEASE, resolution: 30, verticalDatum: 'EPSG:3855' };
@@ -403,18 +401,6 @@ async function verifyLookups(request, regionalSources) {
       verifyDataset(results[index], { ...globalDataset, ...location, unit: 'm' });
       checkElevation(results[index], elevation, 0.02);
     }
-  }
-}
-
-async function readR2(operation, key, ...range) {
-  try {
-    const args = ['scripts/data/read_smoke_r2.py', operation, key, ...range.map(String)];
-    const { stdout } = await command('python', args, { encoding: 'buffer', timeout: 45_000, maxBuffer: 1_300_000 });
-    return stdout;
-  } catch (error) {
-    const detail = error.stderr?.toString().trim() || (error.killed ? 'Command timed out.' : 'Command failed.');
-    console.error(`R2 smoke test ${operation} failed for ${key}: ${detail}`);
-    throw error;
   }
 }
 

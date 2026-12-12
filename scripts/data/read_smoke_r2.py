@@ -6,7 +6,9 @@ import re
 import sys
 
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError, ClientError, ConnectionClosedError, ConnectTimeoutError, ReadTimeoutError, ResponseStreamingError,
+)
 from botocore.session import Session
 
 from r2_release import MANIFEST_MAX_BYTES, ReleaseError
@@ -49,12 +51,22 @@ def main():
     sys.stdout.buffer.write(data)
 
 
-if __name__ == "__main__":
+def cli():
     try:
         main()
+    except (ConnectionClosedError, ConnectTimeoutError, ReadTimeoutError, ResponseStreamingError) as error:
+        print(f"R2 request failed with {type(error).__name__}.", file=sys.stderr)
+        return os.EX_TEMPFAIL
     except ClientError as error:
-        sys.exit(f"R2 {error.operation_name} returned HTTP {error.response['ResponseMetadata']['HTTPStatusCode']}.")
+        print(f"R2 {error.operation_name} returned HTTP {error.response['ResponseMetadata']['HTTPStatusCode']}.", file=sys.stderr)
     except (BotoCoreError, OSError) as error:
-        sys.exit(f"R2 request failed with {type(error).__name__}.")
+        print(f"R2 request failed with {type(error).__name__}.", file=sys.stderr)
     except ReleaseError as error:
-        sys.exit(str(error))
+        print(str(error), file=sys.stderr)
+    else:
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(cli())
