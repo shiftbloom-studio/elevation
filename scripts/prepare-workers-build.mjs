@@ -71,62 +71,22 @@ async function checkActiveBindings(account, token, desired, plan, exactVersion) 
   return regional;
 }
 
-async function prepare() {
-  const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
-  if (WORKERS_CI !== '1') return;
-  assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
-  const preview = /^codex\/(stage|ready|check|live)-regional-v([1-9]\d*)$/.exec(WORKERS_CI_BRANCH);
-  if (WORKERS_CI_BRANCH !== 'main' && !preview) return;
 
-  const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
-  const plan = JSON.parse(await readFile('scripts/data/workers-regional-release.json', 'utf8'));
-  if (preview) {
-    assert.ok(plan.requireStaged && plan.release === `mapterhorn-regional-v${preview[2]}`,
-      'Release preview does not match the checkpointed release plan.');
-  }
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
-  assert.ok(/^[a-f0-9]{32}$/.test(account ?? '') && account === config.account_id && CLOUDFLARE_API_TOKEN,
-    'Workers Builds is missing credentials for the configured Cloudflare account.');
-  assert.ok(config.name === 'elevation' && config.vars.GLOBAL_DATASET_RELEASE === 'glo30-mapterhorn-v1',
-    'The deployment must bind the GLO-30 fallback.');
-  assert.ok(/^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$/.test(plan.previousRelease), 'Missing previous regional release.');
-  assert.ok(/^[a-f0-9-]{36}$/.test(plan.previousVersion), 'Missing verified prior Worker version.');
-  const exactVersion = preview?.[1] === 'live'
-    ? JSON.parse(await readFile('scripts/data/expected-live-version.json', 'utf8')).version
-    : undefined;
-  if (preview?.[1] === 'live') assert.match(exactVersion ?? '', /^[a-f0-9-]{36}$/);
-  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan, exactVersion);
+assert.equal(process.env.WORKERS_CI,'1');
+assert.equal(process.env.WORKERS_CI_BRANCH,'codex/audit-regional-v31-immutable-bindings');
+const config=JSON.parse(await readFile('wrangler.jsonc','utf8')), plan=JSON.parse(await readFile('scripts/data/workers-regional-release.json','utf8'));
+const account=config.account_id, token=process.env.CLOUDFLARE_API_TOKEN;
+const expectedVersion='77ea13cb-be58-4a57-a3d5-dd54caf44478';
 
-  const systemEnv = Object.fromEntries([
-    'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-  ].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
-  const r2Env = {
-    ...systemEnv,
-    CF_ACCOUNT_ID: account,
-    R2_BUCKET_EDIT_API_KEY: R2_BUCKET_EDIT_API_KEY ?? CLOUDFLARE_API_TOKEN,
-  };
-  const venv = await mkdtemp(join(tmpdir(), 'elevation-workers-builds-'));
-  const python = join(venv, 'bin', 'python');
-  try {
-    execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit' });
-    execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
-      '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit' });
-    if (preview?.[1] === 'stage' || preview?.[1] === 'ready') {
-      execFileSync(python, ['scripts/data/stage_regional_index.py', preview[1]], { env: r2Env, stdio: 'inherit' });
-      return;
-    }
-    execFileSync(python, ['scripts/data/import_glo30.py', 'verify'], { env: r2Env, stdio: 'inherit' });
-    execFileSync(python, ['scripts/data/prepare_workers_rollout.py', '--previous-release', activeRelease],
-      { env: r2Env, stdio: 'inherit' });
-    await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan, exactVersion);
-  } finally {
-    await rm(venv, { recursive: true, force: true });
-  }
+const {deployments}=await workerDetails(account,token,'deployments');
+assert.deepEqual(deployments[0].versions.map(v=>[v.version_id,v.percentage]),[[expectedVersion,100]]);
+const version=await workerDetails(account,token,'versions/'+expectedVersion);
+assert.equal(version.id,expectedVersion);
+const bindings=version.resources.bindings;
+assert.ok(Array.isArray(bindings));
+for (const [k,v] of Object.entries(config.vars)) {
+  assert.ok(bindings.some(b=>b.name===k && b.type==='plain_text' && b.text===v),'Unexpected version binding '+k);
 }
+assert.ok(bindings.some(b=>b.name==='TERRAIN' && b.type==='r2_bucket' && b.bucket_name==='elevation-at'));
+console.log('Verified immutable version and its exact bindings on 100% of production traffic.',expectedVersion);
 
-try {
-  await prepare();
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-}
