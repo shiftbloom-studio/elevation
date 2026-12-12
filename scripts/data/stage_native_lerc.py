@@ -241,7 +241,7 @@ def receipt_records(client, key, source, archive_info, ordinals):
     return receipt
 
 
-def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None):
+def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None, trial=None):
     """Stage the deterministic [first, stop) subset of a canonical native shard."""
     ordinals = shard_ordinals(entry, shard, shards)
     group_count = native_group_count(entry, shard, shards)
@@ -274,9 +274,11 @@ def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None):
                 if rows is None:
                     rows = verified_native_rows(client, archive, archive_info["etag"])
                 projections, rasters = {}, []
-                for definitions, record in executor.map(
-                    lambda ordinal: native_header(client, archive, archive_info, entry, ordinal, rows[ordinal]), group,
-                ):
+                def read_header(ordinal):
+                    return native_header(client, archive, archive_info, entry, ordinal, rows[ordinal])
+
+                result = executor.map(read_header, group) if trial is None else trial.read_group(executor, read_header, group)
+                for definitions, record in result:
                     add_projections(projections, definitions)
                     if record is not None:
                         rasters.append(record)
