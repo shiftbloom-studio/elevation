@@ -192,12 +192,40 @@ class RegionalTransferTests(unittest.TestCase):
         import transfer_glo30_archive as command
 
         stream = io.BytesIO(b"abc")
-        self.assertEqual(command.read_timed_range(stream, 3, 10), b"abc")
+        data = bytearray()
+        command.read_timed_range(stream, data, 3, 10)
+        self.assertEqual(data, b"abc")
+        class TricklingResponse(io.BytesIO):
+            def read1(self, size):
+                return super().read1(min(size, 1))
+        data = bytearray()
         with patch.object(command.time, "monotonic", side_effect=[0, 0, 31]):
             with self.assertRaises(TimeoutError):
-                command.read_timed_range(io.BytesIO(b"abc"), 3, 30)
+                command.read_timed_range(TricklingResponse(b"abc"), data, 3, 30)
+        self.assertEqual(data, b"a")
         primary, mirror = self.archive.urls
         self.assertEqual(batch.replace(self.archive, mirror_first=True).urls, (mirror, primary))
+
+    def test_single_origin_resumes_only_the_unread_verified_range(self):
+        import transfer_glo30_archive as command
+
+        archive = batch.replace(self.archive, size=6, use_mirror=False)
+        url, etag = archive.urls[0]
+        # A partial read, an invalid Content-Range, then an oversized response and a correct retry.
+        replies = iter([(0, "bytes 0-5/6", b"abc"), (3, "bytes 2-5/6", b"bad"),
+                        (3, "bytes 3-5/6", b"bad!"), (3, "bytes 3-5/6", b"def")])
+        def open_response(request, timeout):
+            start, interval, payload = next(replies)
+            self.assertEqual(request.full_url, url)
+            self.assertEqual(request.get_header("If-match"), etag)
+            self.assertEqual(request.get_header("Range"), f"bytes={start}-5")
+            response = io.BytesIO(payload)
+            response.status = 206
+            response.geturl = lambda: url
+            response.headers = {"ETag": etag, "Content-Range": interval}
+            return response
+        with patch.object(command.urllib.request, "urlopen", open_response), patch.object(command.time, "sleep"):
+            self.assertEqual(command.source_range(archive, 0, 5), b"abcdef")
 
     def test_normal_archive_command_reuses_incomplete_regional_upload(self):
         import transfer_glo30_archive as command
