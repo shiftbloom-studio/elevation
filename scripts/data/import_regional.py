@@ -71,7 +71,7 @@ def windows(width, height):
             yield Window(x, y, min(WINDOW_SIZE, width - x), min(WINDOW_SIZE, height - y))
 
 
-def upload_window(client, raster, window, layout, archive, row, member, release, output, sample_mask, *, verify_existing=False):
+def upload_window(client, raster, window, layout, archive, row, member, release, output, sample_mask):
     code, _, to_wgs84, datum, resolution, scale, offset, alpha_band = layout
     key = f"{release}/rasters/{archive.name}/{member}.g30"
     width, height = int(window.width), int(window.height)
@@ -83,15 +83,13 @@ def upload_window(client, raster, window, layout, archive, row, member, release,
         size = existing["ContentLength"]
         if existing.get("Metadata") != metadata or not header_bytes < size <= MAX_PACKED_BYTES:
             raise ReleaseError(f"Unexpected data in packed regional object {key}.")
-    if existing is None or verify_existing:
+    else:
         pack_blocks(
             raster, window, output, horizontal_epsg=code, sample_scale=scale, sample_offset=offset,
             alpha_band=alpha_band, sample_mask=sample_mask,
         )
         size = output.stat().st_size
         if size == header_bytes:  # Every block is NoData.
-            if existing is not None:
-                raise ReleaseError(f"Existing packed terrain differs from an empty original at {key}.")
             return None
         if not header_bytes < size <= MAX_PACKED_BYTES:
             raise ReleaseError(f"Unexpected packed regional size at {key}.")

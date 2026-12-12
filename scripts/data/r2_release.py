@@ -2,8 +2,6 @@
 
 import argparse
 import base64
-from contextlib import contextmanager
-from email.utils import parsedate_to_datetime
 import hashlib
 import http.client
 import json
@@ -13,7 +11,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -28,45 +25,12 @@ class ReleaseError(Exception):
     pass
 
 
-def token_retry_delay(value, attempt):
-    # Retry-After accepts decimal seconds or an HTTP date. A longer server delay
-    # exceeds this preflight's budget; do not make a request before it expires.
-    value = (value or "").strip()
-    if value.isascii() and value.isdecimal():
-        digits = value.lstrip("0") or "0"
-        return int(digits) if len(digits) <= 2 else None
-    if value:
-        try:
-            until = parsedate_to_datetime(value)
-            if until.tzinfo is not None:
-                return max(0, until.timestamp() - time.time())
-        except (ValueError, TypeError, OverflowError):
-            pass
-    return 10 * (attempt + 1)
-
-
-@contextmanager
-def token_response(path, token):
-    # The origin is fixed and http.client never follows redirects.
-    for attempt in range(3):
-        connection = http.client.HTTPSConnection("api.cloudflare.com", timeout=20)
-        try:
-            connection.request("GET", path, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-            with connection.getresponse() as response:
-                if response.status != 429 or attempt == 2:
-                    yield response
-                    return
-                delay = token_retry_delay(response.getheader("Retry-After"), attempt)
-                if delay is None or delay > 60:
-                    raise ReleaseError("Cloudflare token verification returned HTTP 429.")
-        finally:
-            connection.close()
-        time.sleep(delay)
-
-
 def verify_token_at(path, token):
+    # The origin is fixed and http.client never follows redirects.
+    connection = http.client.HTTPSConnection("api.cloudflare.com", timeout=20)
     try:
-        with token_response(path, token) as response:
+        connection.request("GET", path, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        with connection.getresponse() as response:
             if response.status in (400, 401, 403, 404):
                 return None
             if response.status != 200:
@@ -77,6 +41,8 @@ def verify_token_at(path, token):
             payload = json.loads(data)
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         raise ReleaseError("Could not read the Cloudflare token verification response.") from None
+    finally:
+        connection.close()
 
     if not isinstance(payload, dict) or payload.get("success") is not True:
         return None
