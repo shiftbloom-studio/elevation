@@ -1,0 +1,41 @@
+{
+  "263913472": {
+    "member": "files/USGS_1M_11_x32y463_NV_Humboldt_2021_D21.tif",
+    "sha256": "85713ce066a89e3110543aed49a90c464b3dc5a2cd2108b52ce32ed772dd8872",
+    "valid": 100240144,
+    "masked": 0,
+    "width": 10012,
+    "height": 10012,
+    "west": 319993.9997095804,
+    "north": 4630006.000046477,
+    "step": 1.0,
+    "yStep": 1.0,
+    "epsg": 26911
+  },
+  "263979008": {
+    "member": "files/USGS_1M_11_x32y456_NV_Humboldt_2021_D21.tif",
+    "sha256": "3bc3a8d7461288db68227921c8e105b0fb6a6adedc011d98a2b22684f8471aea",
+    "valid": 100240144,
+    "masked": 0,
+    "width": 10012,
+    "height": 10012,
+    "west": 319993.9996942037,
+    "north": 4560005.999977269,
+    "step": 1.0,
+    "yStep": 1.0,
+    "epsg": 26911
+  },
+  "264175616": {
+    "member": "files/USGS_1M_11_x31y466_NV_Humboldt_2021_D21.tif",
+    "sha256": "58eda180d3c31e8abe9122dca0944c82d50051a1f3012aaef457c3313f4391fc",
+    "valid": 15934751,
+    "masked": 84305393,
+    "width": 10012,
+    "height": 10012,
+    "west": 309993.9997001976,
+    "north": 4660006.000030854,
+    "step": 1.0,
+    "yStep": 1.0,
+    "epsg": 26911
+  }
+}
