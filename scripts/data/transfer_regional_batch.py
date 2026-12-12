@@ -336,12 +336,15 @@ def main():
     parser.add_argument("--groups", type=int, default=16, help="Four multipart parts per group.")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
+    parser.add_argument("--require-complete", action="store_true", help="Require a verified archive and TIFF index after the batch.")
     args = parser.parse_args()
     if not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= GROUP:
         parser.error("Choose 5–512 MiB parts, 1–2500 groups and 1–4 workers.")
     try:
         archive = regional_archive(load_regional_sources()[args.source])
         complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)
+        if args.require_complete and not complete:
+            raise TransferError(f"{archive.name}: further batches are required for completion.")
         print(f"{archive.name}: {'complete' if complete else 'more batches required'}.", flush=True)
     except (KeyError, ValueError, TransferError, ReleaseError) as error:
         parser.exit(1, f"Transfer stopped: {error}\n")
