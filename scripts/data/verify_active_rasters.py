@@ -166,12 +166,34 @@ def verify_routing(client, manifest, paths, children, expected):
     print(f"Matched every routing pointer, full record and geographic footprint for {references:,} references in all {len(paths):,} indexes.", flush=True)
 
 
+def verify_completed_uploads(client, entries, sources):
+    for source in sorted(sources):
+        archive = regional_archive(entries[source])
+        prefix = f"sources/{source}/"
+        pages = client.get_paginator("list_multipart_uploads").paginate(Bucket=BUCKET, Prefix=prefix)
+        open_keys = [row["Key"] for page in pages for row in page.get("Uploads", [])]
+        if archive.key in open_keys:
+            raise ValueError(f"{source}: the completed original still has an open upload.")
+        pages = client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
+        archives = {row["Key"]: row["Size"] for page in pages for row in page.get("Contents", [])
+                    if row["Key"].endswith(".tar")}
+        if archives.pop(archive.key, None) != archive.size:
+            raise ValueError(f"{source}: completed archive missing from R2 storage inventory.")
+        if archives or open_keys:
+            print(f"{source}: additional archive snapshots or open transfers on other keys: "
+                  f"{json.dumps(archives, sort_keys=True)}, {sorted(open_keys)}.", flush=True)
+    print(f"Verified that all {len(sources)} selected original archives are closed and individually listed in R2.", flush=True)
+
+
 def main():
     client = r2_client(Session(), connections=24)
     entries = load_regional_sources()
     plan = json.loads(Path(__file__).with_name("workers-regional-release.json").read_bytes())
     active = plan["sources"].split(",")
     native = set(plan["nativeSources"].split(","))
+    restored = {c["sourceId"] for c in json.loads(Path(__file__).with_name("recovery-reference-cells.json").read_bytes())}
+    assert len(restored) == 20 and restored <= native
+    verify_completed_uploads(client, entries, restored)
     result = verify_region(client, plan["release"], entries, native_sources=native)
     assert set(result["sourceIds"]) == set(active)
     totals = [0, 0, 0]
