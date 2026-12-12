@@ -17,7 +17,7 @@ if (job.action === 'fill') {
 } else {
   assert.equal(job.action, 'archive');
   assert.ok(Number.isInteger(job.groups) && job.groups >= 1 && job.groups <= 2500);
-  command = ['scripts/data/transfer_regional_batch.py', '--source', job.source, '--groups', String(job.groups)];
+  command = ['scripts/data/transfer_regional_batch.py', '--source', job.source, '--workers', '8', '--groups', String(job.groups)];
   if (job.source === 'us1db') command.push('--initialize');
   if (job.final === true) command.push('--require-complete');
 }
