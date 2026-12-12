@@ -1,0 +1,353 @@
+"""Resume a pinned regional TAR in bounded, crash-recoverable Cloudflare R2 batches."""
+
+import argparse
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import ctypes as C
+from ctypes.util import find_library
+import hashlib
+import json
+import math
+import re
+import sys
+import uuid
+
+from botocore.exceptions import BotoCoreError, ClientError
+from botocore.session import Session
+
+from packed_raster import put_immutable, r2_client, read_remote
+from r2_release import ReleaseError
+from regional_sources import load_regional_sources
+from transfer_glo30_archive import (
+    BUCKET, MAX_INDEX_BYTES, MIB, TAR_BLOCK, TarIndex, TransferError, index_metadata,
+    md5, regional_archive, source_range, verify_index, verify_metadata,
+)
+
+
+# Persist the chaining words only at compression-block boundaries. OpenSSL's public
+# MD5_CTX and SHA256_CTX layouts contain unsigned 32-bit words and no pointers.
+class MD5Context(C.Structure):
+    _fields_ = [("h", C.c_uint32 * 4), ("Nl", C.c_uint32), ("Nh", C.c_uint32),
+                ("data", C.c_uint32 * 16), ("num", C.c_uint32)]
+
+
+class SHA256Context(C.Structure):
+    _fields_ = [("h", C.c_uint32 * 8), ("Nl", C.c_uint32), ("Nh", C.c_uint32),
+                ("data", C.c_uint32 * 16), ("num", C.c_uint32), ("md_len", C.c_uint32)]
+
+
+class StreamHash:
+    def __init__(self, library, name, position=0, words=None):
+        self.name = name
+        self.context = (MD5Context if name == "MD5" else SHA256Context)()
+        self.init = getattr(library, name + "_Init")
+        self.add = getattr(library, name + "_Update")
+        self.final = getattr(library, name + "_Final")
+        self.init.argtypes = [C.c_void_p]
+        self.add.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t]
+        self.final.argtypes = [C.c_void_p, C.c_void_p]
+        if self.init(C.byref(self.context)) != 1:
+            raise TransferError(f"{name} initialization failed.")
+        if words is not None:
+            if (position % 64 or len(words) != len(self.context.h)
+                    or any(type(word) != int or not 0 <= word < 2**32 for word in words)):
+                raise TransferError(f"Invalid {name} checkpoint.")
+            self.context.h[:] = words
+            self.context.Nl = (position * 8) & 0xFFFFFFFF
+            self.context.Nh = position >> 29
+
+    def update(self, data):
+        if self.add(C.byref(self.context), data, len(data)) != 1:
+            raise TransferError(f"{self.name} update failed.")
+
+    def checkpoint(self, position):
+        if self.context.num or (self.context.Nh << 32 | self.context.Nl) != position * 8:
+            raise TransferError(f"Invalid {self.name} checkpoint boundary.")
+        return list(self.context.h)
+
+    def hexdigest(self):
+        result = C.create_string_buffer(4 * len(self.context.h))
+        # Finalize a copy so a verified checkpoint remains reusable.
+        duplicate = type(self.context).from_buffer_copy(self.context)
+        if self.final(result, C.byref(duplicate)) != 1:
+            raise TransferError(f"{self.name} finalization failed.")
+        return result.raw.hex()
+
+
+def checked_crypto():
+    library = C.CDLL(None)
+    if not hasattr(library, "MD5_Init"):
+        location = find_library("crypto")
+        if not location:
+            raise TransferError("A system OpenSSL libcrypto with MD5 and SHA-256 support is required.")
+        library = C.CDLL(location)
+    for name in ("MD5", "SHA256"):
+        data = bytes(range(192))
+        initial = StreamHash(library, name)
+        initial.update(data[:128])
+        resumed = StreamHash(library, name, 128, initial.checkpoint(128))
+        resumed.update(data[128:])
+        if resumed.hexdigest() != hashlib.new(name.lower(), data).hexdigest():
+            raise TransferError("OpenSSL checkpoint ABI self-test failed.")
+    return library
+
+
+def encode(data):
+    return json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+
+
+def immutable(client, key, data, metadata=None):
+    put_immutable(client, key, data, len(data), md5(data).digest(), "application/json", metadata=metadata)
+
+
+def stored_bytes(client, key, limit=MAX_INDEX_BYTES):
+    response = read_remote(client.get_object, key)
+    if response is None:
+        return None
+    with closing(response["Body"]) as body:
+        if not 0 < response["ContentLength"] <= limit:
+            raise TransferError(f"Invalid checkpoint length at {key}.")
+        data = body.read(response["ContentLength"] + 1)
+    if len(data) != response["ContentLength"] or response["ETag"] != f'"{md5(data).hexdigest()}"':
+        raise TransferError(f"Checkpoint integrity check failed at {key}.")
+    return data
+
+
+def tar_state(index):
+    fields = lambda mapping: {key.hex(): value.hex() for key, value in mapping.items()}
+    return {
+        "position": index.position, "pending": index.pending.hex(), "skip": index.skip,
+        "metadata": [index.metadata[0].hex(), index.metadata[1]] if index.metadata else None,
+        "endBlocks": index.end_blocks, "global": fields(index.global_fields), "local": fields(index.local_fields),
+        "longName": index.long_name,
+    }
+
+
+def restore_tar(archive, state):
+    index = TarIndex(archive)
+    if state is None:
+        return index
+    fields = lambda mapping: {bytes.fromhex(k): bytes.fromhex(v) for k, v in mapping.items()}
+    index.position = state["position"]
+    index.pending = bytearray.fromhex(state["pending"])
+    index.skip = state["skip"]
+    index.metadata = (bytes.fromhex(state["metadata"][0]), state["metadata"][1]) if state["metadata"] else None
+    index.end_blocks = state["endBlocks"]
+    index.global_fields = fields(state["global"])
+    index.local_fields = fields(state["local"])
+    index.long_name = state["longName"]
+    return index
+
+
+def multipart(client, archive, initialize, start_key):
+    def sessions():
+        pages = client.get_paginator("list_multipart_uploads").paginate(Bucket=BUCKET, Prefix=archive.key)
+        return [u["UploadId"] for page in pages for u in page.get("Uploads", []) if u["Key"] == archive.key]
+
+    live = sessions()
+    if not live and initialize:
+        # Only the winner creates an MPU. A lost Create response is discovered by
+        # listing the next time. An ambiguous initialization never starts a duplicate.
+        try:
+            client.put_object(Bucket=BUCKET, Key=start_key, Body=uuid.uuid4().hex.encode("ascii"), IfNoneMatch="*")
+        except ClientError as error:
+            if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                raise
+            live = sessions()
+        else:
+            live = sessions()
+            if not live:
+                result = client.create_multipart_upload(
+                    Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata=archive.object_metadata)
+                live = [result["UploadId"]]
+    if len(live) != 1:
+        raise TransferError(f"{archive.name}: expected one live multipart upload; found {len(live)}.")
+    return live[0]
+
+
+def listed_parts(client, archive, upload_id, part_bytes):
+    count = math.ceil(archive.size / part_bytes)
+    inventory = {}
+    pages = client.get_paginator("list_parts").paginate(Bucket=BUCKET, Key=archive.key, UploadId=upload_id)
+    for page in pages:
+        for part in page.get("Parts", []):
+            number, size, etag = part["PartNumber"], part["Size"], part["ETag"]
+            if (not 1 <= number <= count or number in inventory
+                    or size != min(part_bytes, archive.size - (number - 1) * part_bytes)
+                    or not re.fullmatch(r'"[0-9a-f]{32}"', etag)):
+                raise TransferError(f"{archive.name}: multipart part {number} differs from the expected layout.")
+            inventory[number] = etag
+    return inventory
+
+
+# Four parts per immutable receipt. Different batch limits/concurrency on retry
+# produce the same keys, receipts, hashes and TIFF indexes.
+GROUP = 4
+
+
+def checkpoint_numbers(client, root, count):
+    pages = client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=root)
+    numbers = []
+    for page in pages:
+        for item in page.get("Contents", []):
+            match = re.fullmatch(r"(\d{5})\.json", item["Key"][len(root):])
+            if not match:
+                raise TransferError("Unexpected multipart checkpoint name.")
+            numbers.append(int(match[1]))
+    numbers.sort()
+    if numbers != [min(count, (i + 1) * GROUP) for i in range(len(numbers))] or len(set(numbers)) != len(numbers):
+        raise TransferError("Multipart checkpoint sequence is not contiguous.")
+    return numbers
+
+
+def read_part(client, archive, upload_id, number, part_bytes, previous_etag):
+    start = (number - 1) * part_bytes
+    data = source_range(archive, start, min(start + part_bytes, archive.size) - 1)
+    digest = md5(data)
+    expected = f'"{digest.hexdigest()}"'
+    if previous_etag is None:
+        response = client.upload_part(
+            Bucket=BUCKET, Key=archive.key, UploadId=upload_id, PartNumber=number, Body=data,
+            ContentLength=len(data), ContentMD5=base64.b64encode(digest.digest()).decode("ascii"),
+        )
+        actual = response.get("ETag")
+    else:
+        actual = previous_etag
+    if actual != expected:
+        raise TransferError(f"{archive.name}: pinned source digest differs from R2 part {number}.")
+    return data, expected
+
+
+def finish_index(client, archive, archive_head, prefix):
+    etag = archive_head["ETag"]
+    verify_metadata(archive, archive_head, etag)
+    index_head = read_remote(client.head_object, archive.index_key)
+    if index_head is None:
+        ready = stored_bytes(client, f"{prefix}/verified-index-{etag.strip(chr(34))}.json")
+        if ready is None:
+            raise TransferError(f"{archive.name}: complete archive has no validated staged index. Run the archive index verifier.")
+        immutable(client, archive.index_key, ready, index_metadata(ready, etag))
+        index_head = client.head_object(Bucket=BUCKET, Key=archive.index_key)
+    verify_index(client, archive, index_head, etag)
+
+
+def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, context, index):
+    checksum, sha256 = (instance.hexdigest() for instance in context)
+    if checksum != archive.md5 or (archive.sha256 and sha256 != archive.sha256):
+        raise TransferError(f"{archive.name}: pinned whole-file checksum mismatch.")
+    inventory = listed_parts(client, archive, upload_id, part_bytes)
+    parts = []
+    composite = md5()
+    index.rows = []
+    previous = None
+    for first in range(1, count + 1, GROUP):
+        last = min(count, first + GROUP - 1)
+        data = stored_bytes(client, f"{root}{last:05d}.json")
+        if data is None:
+            raise TransferError("Missing completion checkpoint.")
+        row = json.loads(data)
+        if row["parent"] != previous or len(row["parts"]) != last - first + 1:
+            raise TransferError("Multipart checkpoint chain verification failed.")
+        previous = hashlib.sha256(data).hexdigest()
+        index.rows.extend(row["rows"])
+        for number, etag in enumerate(row["parts"], first):
+            if inventory.pop(number, None) != etag:
+                raise TransferError(f"{archive.name}: R2 part {number} changed before completion.")
+            parts.append({"PartNumber": number, "ETag": etag})
+            composite.update(bytes.fromhex(etag.strip('"')))
+    if inventory or len({row[0] for row in index.rows}) != len(index.rows):
+        raise TransferError("Unexpected extra multipart part or duplicate TIFF in final archive.")
+    data = index.finish()
+    expected = f'"{composite.hexdigest()}-{count}"'
+    immutable(client, f"{prefix}/verified-index-{expected.strip(chr(34))}.json", data, index_metadata(data, expected))
+    try:
+        result = client.complete_multipart_upload(
+            Bucket=BUCKET, Key=archive.key, UploadId=upload_id, IfNoneMatch="*", MultipartUpload={"Parts": parts})
+        if result.get("ETag") != expected:
+            raise TransferError("R2 completion returned a different multipart ETag.")
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (404, 409, 412):
+            raise
+    head = client.head_object(Bucket=BUCKET, Key=archive.key)
+    verify_metadata(archive, head, expected)
+    finish_index(client, archive, head, prefix)
+    print(f"{archive.name}: verified all {archive.size} bytes, MD5 {checksum}, SHA-256 {sha256}, and {len(index.rows)} TIFFs.")
+
+
+def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
+    if (archive.size % TAR_BLOCK or part_bytes <= 0 or part_bytes % TAR_BLOCK or groups < 1 or not 1 <= workers <= GROUP
+            or not 1 <= math.ceil(archive.size / part_bytes) <= 10_000):
+        raise TransferError("Invalid archive or multipart batch layout.")
+    prefix = f"transfer-regional-v1/{archive.name}/{archive.md5}"
+    head = read_remote(client.head_object, archive.key)
+    if head is not None:
+        finish_index(client, archive, head, prefix)
+        return True
+    library = checked_crypto()
+    upload_id = multipart(client, archive, initialize, f"{prefix}/initialization")
+    generation = hashlib.sha256(upload_id.encode("utf-8")).hexdigest()
+    root = f"{prefix}/{generation}/{part_bytes}/"
+    count = math.ceil(archive.size / part_bytes)
+    inventory = listed_parts(client, archive, upload_id, part_bytes)
+    numbers = checkpoint_numbers(client, root, count)
+    last = numbers[-1] if numbers else 0
+    data = stored_bytes(client, f"{root}{last:05d}.json") if last else None
+    if last and data is None:
+        raise TransferError("Missing multipart checkpoint.")
+    previous = hashlib.sha256(data).hexdigest() if data else None
+    state = json.loads(data) if data else {}
+    position = min(archive.size, last * part_bytes)
+    index = restore_tar(archive, state.get("tar"))
+    if index.position != position:
+        raise TransferError("TAR checkpoint offset differs from the multipart position.")
+    streams = [StreamHash(library, name, position, state.get(name)) for name in ("MD5", "SHA256")]
+    stop = min(count, last + groups * GROUP)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for first in range(last + 1, stop + 1, GROUP):
+            end = min(first + GROUP - 1, count)
+            etags = []
+            def transfer(number):
+                return read_part(client, archive, upload_id, number, part_bytes, inventory.get(number))
+            for body, etag in pool.map(transfer, range(first, end + 1)):
+                for stream in streams:
+                    stream.update(body)
+                index.feed(body)
+                etags.append(etag)
+                del body
+            state = {"tar": tar_state(index), "parts": etags, "rows": index.rows, "parent": previous,
+                     **{stream.name: stream.checkpoint(index.position) for stream in streams}}
+            data = encode(state)
+            immutable(client, f"{root}{end:05d}.json", data)
+            previous = hashlib.sha256(data).hexdigest()
+            index.rows = []
+            index.names.clear()
+            print(f"{archive.name}: checkpoint {end}/{count} at {index.position} bytes.", flush=True)
+    if stop == count:
+        verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index)
+        return True
+    return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--part-mib", type=int, default=128)
+    parser.add_argument("--groups", type=int, default=16, help="Four multipart parts per group.")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
+    args = parser.parse_args()
+    if not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= GROUP:
+        parser.error("Choose 5–512 MiB parts, 1–2500 groups and 1–4 workers.")
+    try:
+        archive = regional_archive(load_regional_sources()[args.source])
+        complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)
+        print(f"{archive.name}: {'complete' if complete else 'more batches required'}.", flush=True)
+    except (KeyError, ValueError, TransferError, ReleaseError) as error:
+        parser.exit(1, f"Transfer stopped: {error}\n")
+    except (OSError, BotoCoreError, ClientError) as error:
+        parser.exit(1, f"R2 transfer stopped: {type(error).__name__}.\n")
+
+
+if __name__ == "__main__":
+    main()

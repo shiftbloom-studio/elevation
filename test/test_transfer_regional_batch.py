@@ -1,0 +1,188 @@
+import hashlib
+import io
+import json
+import tarfile
+import unittest
+from unittest.mock import patch
+
+from botocore.exceptions import ClientError
+import transfer_regional_batch as batch
+from transfer_glo30_archive import Archive, TransferError, md5
+
+
+def error(status):
+    return ClientError({"Error": {"Code": str(status)}, "ResponseMetadata": {"HTTPStatusCode": status}}, "FakeR2")
+
+
+def quoted(data):
+    return f'"{md5(data).hexdigest()}"'
+
+
+class FakeR2:
+    def __init__(self):
+        self.objects = {}
+        self.parts = {}
+        self.ids = ["original"]
+        self.writes = []
+        self.new_uploads = 0
+        self.completions = 0
+        self.fail_key = None
+        self.active_metadata = {}
+
+    def get_paginator(self, operation):
+        class Pages:
+            def paginate(_, **args):
+                if operation == "list_objects_v2":
+                    return [{"Contents": [{"Key": key} for key in self.objects if key.startswith(args["Prefix"])]}]
+                if operation == "list_multipart_uploads":
+                    return [{"Uploads": [{"Key": args["Prefix"], "UploadId": uid} for uid in self.ids]}]
+                if operation == "list_parts":
+                    return [{"Parts": [{"PartNumber": n, "ETag": quoted(data), "Size": len(data)}
+                                       for n, data in self.parts.items()]}]
+                raise AssertionError(operation)
+        return Pages()
+
+    def head_object(self, *, Key, **args):
+        if Key not in self.objects:
+            raise error(404)
+        data, etag, metadata = self.objects[Key]
+        return {"ContentLength": len(data), "ETag": etag, "Metadata": metadata}
+
+    def get_object(self, *, Key, IfMatch=None, **args):
+        head = self.head_object(Key=Key)
+        if IfMatch and IfMatch != head["ETag"]:
+            raise error(412)
+        return {**head, "Body": io.BytesIO(self.objects[Key][0])}
+
+    def put_object(self, *, Key, Body, IfNoneMatch, Metadata=None, **args):
+        assert IfNoneMatch == "*"
+        if self.fail_key and self.fail_key in Key:
+            raise RuntimeError("Injected interruption")
+        if Key in self.objects:
+            raise error(412)
+        self.objects[Key] = (Body, quoted(Body), Metadata or {})
+        return {"ETag": quoted(Body)}
+
+    def create_multipart_upload(self, **args):
+        self.new_uploads += 1
+        self.ids.append("new")
+        self.active_metadata = args["Metadata"]
+        return {"UploadId": "new"}
+
+    def upload_part(self, *, PartNumber, Body, **args):
+        assert args["UploadId"] in self.ids
+        self.parts[PartNumber] = Body
+        self.writes.append(PartNumber)
+        return {"ETag": quoted(Body)}
+
+    def complete_multipart_upload(self, *, Key, MultipartUpload, IfNoneMatch, **args):
+        assert IfNoneMatch == "*"
+        if Key in self.objects:
+            raise error(412)
+        self.completions += 1
+        order = MultipartUpload["Parts"]
+        for part in order:
+            assert part["ETag"] == quoted(self.parts[part["PartNumber"]])
+        data = b"".join(self.parts[p["PartNumber"]] for p in order)
+        etag = f'"{md5(b"".join(bytes.fromhex(p["ETag"][1:-1]) for p in order)).hexdigest()}-{len(order)}"'
+        self.objects[Key] = (data, etag, self.active_metadata)
+        self.ids.clear()
+        self.parts.clear()
+        return {"ETag": etag}
+
+
+def fixture(duplicate=False):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for i in range(3):
+            name = "files/" + ("x" * 140 if i == 1 else "cell") + str(i if not duplicate else 0) + ".tif"
+            data = bytes([i + 1]) * (3000 + i * 19)
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+    data = output.getvalue()
+    spec = Archive("test", len(data), md5(data).hexdigest(), 3, '"pinned"', sha256=hashlib.sha256(data).hexdigest())
+    return spec, data
+
+
+class RegionalTransferTests(unittest.TestCase):
+    def setUp(self):
+        self.archive, self.data = fixture()
+        self.s3 = FakeR2()
+        self.s3.active_metadata = self.archive.object_metadata
+        self.reads = []
+
+    def advance(self, groups=1, initialize=False):
+        def read(archive, start, end):
+            self.assertEqual(self.archive, archive)
+            self.reads.append(start)
+            return self.data[start:end + 1]
+        with patch.object(batch, "source_range", read):
+            return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize)
+
+    def test_interrupted_existing_upload_resumes_both_digests_and_pax_index(self):
+        self.s3.parts = {n: self.data[(n - 1) * 512:n * 512] for n in (1, 3, 5, 6)}
+        self.s3.fail_key = "00004.json"
+        with self.assertRaisesRegex(RuntimeError, "interruption"):
+            self.advance()
+        self.assertEqual(sorted(self.s3.writes), [2, 4])
+        self.s3.fail_key = None
+        self.assertFalse(self.advance())
+        self.reads.clear()
+        self.assertFalse(self.advance())
+        self.assertEqual(min(self.reads), 4 * 512)
+        self.assertEqual(sorted(self.s3.writes), [2, 4, 7, 8])
+        self.s3.fail_key = self.archive.index_key
+        with self.assertRaisesRegex(RuntimeError, "interruption"):
+            self.advance(100)
+        self.s3.fail_key = None
+        self.reads.clear()
+        self.assertTrue(self.advance())
+        self.assertFalse(self.reads)
+        self.assertEqual(self.s3.new_uploads, 0)
+        self.assertEqual(self.s3.completions, 1)
+        self.assertEqual(self.s3.objects[self.archive.key][0], self.data)
+        rows = json.loads(self.s3.objects[self.archive.index_key][0])
+        self.assertEqual(len(rows), 3)
+        for i, (_, start, length) in enumerate(rows):
+            self.assertEqual(self.data[start:start + length], bytes([i + 1]) * (3000 + i * 19))
+
+    def test_rejects_mismatched_existing_part_without_overwriting_it(self):
+        self.s3.parts = {1: b"!" * 512}
+        with self.assertRaisesRegex(TransferError, "differs from R2 part"):
+            self.advance()
+        self.assertEqual(self.s3.parts[1], b"!" * 512)
+        self.assertNotIn(1, self.s3.writes)
+        self.assertFalse(self.s3.completions)
+
+    def test_preexisting_part_changed_after_checkpoint_cannot_complete(self):
+        self.advance()
+        self.s3.parts[1] = b"x" * 512
+        with self.assertRaisesRegex(TransferError, "changed before completion"):
+            self.advance(100)
+        self.assertFalse(self.s3.completions)
+
+    def test_finalization_rejects_a_duplicate_across_checkpoint_boundaries(self):
+        self.archive, self.data = fixture(duplicate=True)
+        with self.assertRaisesRegex(TransferError, "duplicate TIFF"):
+            self.advance(100)
+        self.assertFalse(self.s3.completions)
+
+    def test_does_not_create_or_modify_ambiguous_multipart_sessions(self):
+        self.s3.ids = ["one", "two"]
+        with self.assertRaisesRegex(TransferError, "found 2"):
+            self.advance(initialize=True)
+        self.assertEqual(self.s3.writes, [])
+        self.assertEqual(self.s3.new_uploads, 0)
+
+    def test_only_explicit_initializer_creates_a_new_upload(self):
+        self.s3.ids = []
+        with self.assertRaisesRegex(TransferError, "found 0"):
+            self.advance()
+        self.assertTrue(self.advance(100, initialize=True))
+        self.assertTrue(self.advance(initialize=True))
+        self.assertEqual(self.s3.new_uploads, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
