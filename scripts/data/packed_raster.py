@@ -31,12 +31,12 @@ CLIENT_CONFIG = Config(
 )
 
 
-def r2_client(session):
+def r2_client(session, *, connections=8):
     endpoint, access_key, secret_key = r2_credentials()
     return session.create_client(
         "s3", region_name="auto", endpoint_url=endpoint, aws_access_key_id=access_key,
         aws_secret_access_key=secret_key, config=CLIENT_CONFIG.merge(Config(
-            request_checksum_calculation="when_required", response_checksum_validation="when_required",
+            max_pool_connections=connections, request_checksum_calculation="when_required", response_checksum_validation="when_required",
         )),
     )
 
