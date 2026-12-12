@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
@@ -24,6 +25,7 @@ class FakeR2:
         self.parts = {}
         self.ids = ["original"]
         self.writes = []
+        self.modified = {}
         self.new_uploads = 0
         self.completions = 0
         self.fail_key = None
@@ -46,7 +48,8 @@ class FakeR2:
         if Key not in self.objects:
             raise error(404)
         data, etag, metadata = self.objects[Key]
-        return {"ContentLength": len(data), "ETag": etag, "Metadata": metadata}
+        return {"ContentLength": len(data), "ETag": etag, "Metadata": metadata,
+                "LastModified": self.modified.get(Key, datetime.now(timezone.utc))}
 
     def get_object(self, *, Key, IfMatch=None, **args):
         head = self.head_object(Key=Key)
@@ -54,12 +57,13 @@ class FakeR2:
             raise error(412)
         return {**head, "Body": io.BytesIO(self.objects[Key][0])}
 
-    def put_object(self, *, Key, Body, IfNoneMatch, Metadata=None, **args):
-        assert IfNoneMatch == "*"
+    def put_object(self, *, Key, Body, IfNoneMatch=None, IfMatch=None, Metadata=None, **args):
+        assert bool(IfMatch) != bool(IfNoneMatch)
         if self.fail_key and self.fail_key in Key:
             raise RuntimeError("Injected interruption")
-        if Key in self.objects:
+        if IfMatch and (Key not in self.objects or self.objects[Key][1] != IfMatch) or IfNoneMatch and Key in self.objects:
             raise error(412)
+        self.modified[Key] = datetime.now(timezone.utc)
         self.objects[Key] = (Body, quoted(Body), Metadata or {})
         return {"ETag": quoted(Body)}
 
@@ -186,6 +190,17 @@ class RegionalTransferTests(unittest.TestCase):
             self.advance(initialize=True)
         self.assertEqual(self.s3.writes, [])
         self.assertEqual(self.s3.new_uploads, 0)
+
+    def test_failed_initializer_can_be_reclaimed_after_its_lease(self):
+        self.s3.ids = []
+        prefix = f"transfer-regional-v1/{self.archive.name}/{self.archive.md5}"
+        key = f"{prefix}/initialization"
+        self.s3.put_object(Key=key, Body=b"old", IfNoneMatch="*")
+        with self.assertRaisesRegex(TransferError, "found 0"):
+            self.advance(initialize=True)
+        self.s3.modified[key] = datetime.now(timezone.utc) - timedelta(minutes=11)
+        self.assertTrue(self.advance(100, initialize=True))
+        self.assertEqual(self.s3.new_uploads, 1)
 
     def test_only_explicit_initializer_creates_a_new_upload(self):
         self.s3.ids = []

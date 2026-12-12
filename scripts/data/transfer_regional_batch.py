@@ -5,6 +5,7 @@ import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import ctypes as C
 from ctypes.util import find_library
 import hashlib
@@ -148,20 +149,30 @@ def multipart(client, archive, initialize, start_key):
 
     live = sessions()
     if not live and initialize:
-        # Only the winner creates an MPU. A lost Create response is discovered by
-        # listing the next time. An ambiguous initialization never starts a duplicate.
-        try:
-            client.put_object(Bucket=BUCKET, Key=start_key, Body=uuid.uuid4().hex.encode("ascii"), IfNoneMatch="*")
-        except ClientError as error:
-            if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
-                raise
-            live = sessions()
+        # Fence initialization retries, including a lost CreateMultipartUpload response.
+        # R2's modification time also lets a later run reclaim a crashed initializer.
+        claim = uuid.uuid4().hex.encode("ascii")
+        existing = read_remote(client.head_object, start_key)
+        if existing is None:
+            condition = {"IfNoneMatch": "*"}
+        elif datetime.now(timezone.utc) - existing["LastModified"] > timedelta(minutes=10):
+            condition = {"IfMatch": existing["ETag"]}
         else:
+            condition = None
+        if condition is not None:
+            try:
+                client.put_object(Bucket=BUCKET, Key=start_key, Body=claim, **condition)
+            except ClientError as error:
+                if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (409, 412):
+                    raise
+            else:
+                live = sessions()
+                if not live and read_remote(client.head_object, archive.key) is None:
+                    result = client.create_multipart_upload(
+                        Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata=archive.object_metadata)
+                    live = [result["UploadId"]]
+        if not live:
             live = sessions()
-            if not live:
-                result = client.create_multipart_upload(
-                    Bucket=BUCKET, Key=archive.key, ContentType="application/x-tar", Metadata=archive.object_metadata)
-                live = [result["UploadId"]]
     if len(live) != 1:
         raise TransferError(f"{archive.name}: expected one live multipart upload; found {len(live)}.")
     return live[0]
@@ -343,6 +354,7 @@ def main():
     parser.add_argument("--groups", type=int, default=16, help="Four multipart parts per group.")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
+    parser.add_argument("--require-complete", action="store_true", help="Require a verified archive and TIFF index after the batch.")
     args = parser.parse_args()
     if (not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= 16
             or args.workers * args.part_mib > 2048):
@@ -350,6 +362,8 @@ def main():
     try:
         archive = regional_archive(load_regional_sources()[args.source])
         complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)
+        if args.require_complete and not complete:
+            raise TransferError(f"{archive.name}: further batches are required for completion.")
         print(f"{archive.name}: {'complete' if complete else 'more batches required'}.", flush=True)
     except (KeyError, ValueError, TransferError, ReleaseError) as error:
         parser.exit(1, f"Transfer stopped: {error}\n")
