@@ -46,11 +46,7 @@ def investigate(client, entry):
 
 if __name__ == "__main__":
     client = r2_client(Session())
-    entries = load_regional_sources()
-    try:
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            for row in pool.map(lambda source: investigate(client,entries[source]), SOURCES):
-                print("CHECKPOINT_AUDIT",json.dumps(row,sort_keys=True),flush=True)
-    except Exception as error:
-        print("Read-only R2 audit failed:",type(error).__name__,flush=True)
-        raise SystemExit(1)
+    catalog = load_regional_sources()
+    for source in SOURCES:
+        row=investigate(client,catalog[source])
+        assert len({g["generation"] for g in row["generations"]})>=2

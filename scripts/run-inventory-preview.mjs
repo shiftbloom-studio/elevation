@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
 assert.equal(WORKERS_CI, '1');
-assert.equal(WORKERS_CI_BRANCH, 'codex/audit-regional-checkpoint-generations');
+assert.equal(WORKERS_CI_BRANCH, 'codex/audit-regional-multi-gen-all');
 const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
 const env = Object.fromEntries(
   ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']
