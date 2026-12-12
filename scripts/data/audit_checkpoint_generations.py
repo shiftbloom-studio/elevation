@@ -46,11 +46,11 @@ def investigate(client, entry):
 
 if __name__ == "__main__":
     client = r2_client(Session())
-    entries = load_regional_sources()
-    try:
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            for row in pool.map(lambda source: investigate(client,entries[source]), SOURCES):
-                print("CHECKPOINT_AUDIT",json.dumps(row,sort_keys=True),flush=True)
-    except Exception as error:
-        print("Read-only R2 audit failed:",type(error).__name__,flush=True)
-        raise SystemExit(1)
+    catalog = load_regional_sources()
+    # Previously completed first batches were at most 168 groups / 672 parts.
+    minima={"no":56,"us1ja":1200,"us1db":1232,"us1eb":1200,"frhd2154b":1232,"us1ia":1200}
+    for source,minimum in minima.items():
+        row=investigate(client,catalog[source])
+        assert len(row["live"])==1 and row["live"]==row["repeatedLive"]
+        assert any(g["generation"]==row["live"][0]["generation"] and g["partBytes"]==134217728
+                   and g["contiguous"] and g["highestPart"]>=minimum for g in row["generations"])
