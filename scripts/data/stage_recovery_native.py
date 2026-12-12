@@ -41,12 +41,12 @@ def run_job(job):
     keys = {"action", "source", "snapshot"} if index else {"action", "source", "snapshot", "first", "stop"}
     trial = not index and source in CALIBRATED_SOURCES and job.get("trial") in TRIALS
     tuned = (not index and source in CALIBRATED_SOURCES and "trial" not in job
-             and type(job.get("threads")) is int and job["threads"] in (16, 32))
+             and type(job.get("threads")) is int and job["threads"] in (16, 32, 64))
     if trial:
         keys.add("trial")
     elif tuned:
         keys.add("threads")
-        if job.get("pilot") is True and job["threads"] == 16:
+        if job.get("pilot") is True and job["threads"] in (16, 32):
             keys.add("pilot")
     if set(job) != keys or job["snapshot"] != entry["md5"]:
         raise ValueError("Native job must identify the exact approved archive snapshot.")
