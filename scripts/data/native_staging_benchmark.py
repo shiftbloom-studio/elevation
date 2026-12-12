@@ -43,7 +43,7 @@ def r2_bound(group):
 
 
 class NativeStagingBenchmark:
-    def __init__(self, client, job):
+    def __init__(self, client, job, *, expected_tiffs=0):
         self.client = client
         self.job = job
         self.pair = TRIALS.get(job.get("trial"))
@@ -56,6 +56,7 @@ class NativeStagingBenchmark:
         self.request_clock = threading.local()
         self.request_seconds = 0.0
         self.fresh_tiffs = 0
+        self.expected_tiffs = expected_tiffs
         self.suspended = False
 
     def __enter__(self):
@@ -138,12 +139,15 @@ class NativeStagingBenchmark:
         if self.pair == (32, 64):
             self.client.meta.events.unregister("before-send.s3", self.start_request)
         pilot = self.job.get("pilot") is True
-        passed = (exc_type is None and not self.suspended and not self.declined and (not pilot or self.fresh_tiffs >= 1024)
+        enough_fresh = 10 * self.fresh_tiffs >= 9 * self.expected_tiffs
+        passed = (exc_type is None and not self.suspended and not self.declined
+                  and enough_fresh and (not pilot or self.fresh_tiffs >= 1024)
                   and (not self.pair or qualified(self.measured, self.pair)))
         print(("NATIVE_CONCURRENCY_TRIAL " if self.pair else "NATIVE_CONCURRENCY_GUARD ") + json.dumps({
             **{k: self.job[k] for k in ("source", "snapshot", "first", "stop")},
             "ordinaryThreads": self.ordinary, "freshTiffs": self.fresh_tiffs, "completedNormally": exc_type is None, "qualified": passed,
             "suspended": self.suspended, "responses": self.responses, "groups": self.measured,
+            **({"expectedTiffs": self.expected_tiffs} if self.expected_tiffs else {}),
             **({"preflight": self.preflight, "declined": self.declined} if self.pair == (32, 64) else {}),
         }, separators=(",", ":")), flush=True)
         if exc_type is None and not passed:

@@ -75,6 +75,15 @@ class NativeConcurrencyTest(unittest.TestCase):
         self.assertEqual(trial.request_seconds, 1.5)
         self.assertTrue(trial.suspended)
 
+    def test_size_success_proves_ninety_percent_of_scheduled_tiffs_were_fresh(self):
+        def finish(fresh):
+            job = dict(source="frhd2154c", snapshot="test", first=0, stop=18, threads=32, sizingSample=True)
+            with redirect_stdout(io.StringIO()), benchmark.NativeStagingBenchmark(Mock(), job, expected_tiffs=1133) as trial:
+                trial.fresh_tiffs = fresh
+        finish(1020)
+        with self.assertRaises(ReleaseError):
+            finish(1019)
+
     def test_preflight_guards_boundaries_and_missing_cgroup(self):
         sample = dict(threads=32, tiffs=64, r2ConcurrencyFraction=.5, cpuCores=1.6,
                       maxRssBytes=2 * 1024**3 - 1, throttledUsec=0,
