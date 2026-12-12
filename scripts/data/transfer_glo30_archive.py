@@ -494,7 +494,7 @@ def main():
 
     try:
         client, client_error = make_client(options.workers)
-        if regional and object_head(client, client_error, archive.key) is None:
+        if regional:
             from transfer_regional_batch import GROUP, run_batch
 
             # Interrupted regional jobs leave usable R2 parts and verified hash/TAR checkpoints.

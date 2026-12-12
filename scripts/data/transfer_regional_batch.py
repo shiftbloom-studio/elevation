@@ -22,8 +22,8 @@ from r2_objects import put_immutable, r2_client, read_remote
 from r2_release import ReleaseError
 from regional_sources import load_regional_sources
 from transfer_glo30_archive import (
-    BUCKET, MAX_INDEX_BYTES, MIB, TAR_BLOCK, TarIndex, TransferError, index_metadata,
-    md5, regional_archive, source_range, verify_index, verify_metadata,
+    BUCKET, MAX_INDEX_BYTES, MIB, TAR_BLOCK, TarIndex, TransferError, archive_parts, index_metadata,
+    md5, read_existing_part, regional_archive, source_range, verify_index, verify_metadata,
 )
 
 
@@ -231,20 +231,25 @@ def read_part(client, archive, upload_id, number, part_bytes, previous_etag):
     return data, expected
 
 
-def finish_index(client, archive, archive_head, prefix):
+def finish_index(client, archive, archive_head, prefix, part_bytes, workers):
     etag = archive_head["ETag"]
     verify_metadata(archive, archive_head, etag)
     index_head = read_remote(client.head_object, archive.index_key)
     if index_head is None:
-        ready = stored_bytes(client, f"{prefix}/verified-index-{etag.strip(chr(34))}.json")
+        version = etag.strip('"')
+        ready = stored_bytes(client, f"{prefix}/verified-index-{version}.json")
         if ready is None:
-            raise TransferError(f"{archive.name}: complete archive has no validated staged index. Run the archive index verifier.")
+            # Older archives can predate resumable transfers. Rebuild from the complete R2 object.
+            def read_range(_, start, end):
+                return read_existing_part(client, archive, etag, start, end)
+
+            _, _, ready = archive_parts(archive, read_range, part_bytes, workers)
         immutable(client, archive.index_key, ready, index_metadata(ready, etag))
         index_head = client.head_object(Bucket=BUCKET, Key=archive.index_key)
     verify_index(client, archive, index_head, etag)
 
 
-def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, context, index):
+def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, context, index, workers):
     checksum, sha256 = (instance.hexdigest() for instance in context)
     if checksum != archive.md5 or (archive.sha256 and sha256 != archive.sha256):
         raise TransferError(f"{archive.name}: pinned whole-file checksum mismatch.")
@@ -272,7 +277,8 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
         raise TransferError("Unexpected extra multipart part or duplicate TIFF in final archive.")
     data = index.finish()
     expected = f'"{composite.hexdigest()}-{count}"'
-    immutable(client, f"{prefix}/verified-index-{expected.strip(chr(34))}.json", data, index_metadata(data, expected))
+    version = expected.strip('"')
+    immutable(client, f"{prefix}/verified-index-{version}.json", data, index_metadata(data, expected))
     try:
         result = client.complete_multipart_upload(
             Bucket=BUCKET, Key=archive.key, UploadId=upload_id, IfNoneMatch="*", MultipartUpload={"Parts": parts})
@@ -283,7 +289,7 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
             raise
     head = client.head_object(Bucket=BUCKET, Key=archive.key)
     verify_metadata(archive, head, expected)
-    finish_index(client, archive, head, prefix)
+    finish_index(client, archive, head, prefix, part_bytes, workers)
     print(f"{archive.name}: verified all {archive.size} bytes, MD5 {checksum}, SHA-256 {sha256}, and {len(index.rows)} TIFFs.")
 
 
@@ -294,7 +300,7 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
     prefix = f"transfer-regional-v1/{archive.name}/{archive.md5}"
     head = read_remote(client.head_object, archive.key)
     if head is not None:
-        finish_index(client, archive, head, prefix)
+        finish_index(client, archive, head, prefix, part_bytes, workers)
         return True
     library = checked_crypto()
     upload_id = multipart(client, archive, initialize, f"{prefix}/initialization")
@@ -342,7 +348,7 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
             etags = []
             print(f"{archive.name}: checkpoint {number}/{count} at {index.position} bytes.", flush=True)
     if stop == count:
-        verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index)
+        verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index, workers)
         return True
     return False
 
