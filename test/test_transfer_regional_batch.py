@@ -122,13 +122,23 @@ class RegionalTransferTests(unittest.TestCase):
         self.s3.active_metadata = self.archive.object_metadata
         self.reads = []
 
-    def advance(self, groups=1, initialize=False):
+    def advance(self, groups=1, initialize=False, *, minimum_start_group=0):
         def read(archive, start, end):
             self.assertEqual(self.archive, archive)
             self.reads.append(start)
             return self.data[start:end + 1]
         with patch.object(batch, "source_range", read):
-            return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize)
+            return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize,
+                                   minimum_start_group=minimum_start_group)
+
+    def test_scheduled_batch_requires_previous_durable_checkpoint(self):
+        self.assertFalse(self.advance())
+        self.reads.clear()
+        with self.assertRaisesRegex(TransferError, "at part 4, behind the required starting part 8"):
+            self.advance(minimum_start_group=2)
+        self.assertEqual(self.reads, [])
+        self.assertFalse(self.advance(minimum_start_group=1))
+        self.assertEqual(min(self.reads), 4 * 512)
 
     def test_rebuilds_an_index_of_a_completed_legacy_archive_from_r2(self):
         self.s3.objects[self.archive.key] = (self.data, quoted(self.data), self.archive.object_metadata)
