@@ -202,6 +202,18 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'ukengland', latitude: 53.53039929111773, longitude: -2.736152390133053, elevation: 118.17, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
+    { sourceId: 'ittrentino', latitude: 46.1770013604, longitude: 11.8300309371, elevation: 714.33, resolution: 5.0, horizontalCrs: 'EPSG:25832' },
+    { sourceId: 'fi', latitude: 60.0134431247, longitude: 19.7623105115, elevation: 0.1, resolution: 2.0, horizontalCrs: 'EPSG:3067' },
+    { sourceId: 'si', latitude: 46.2495481825, longitude: 13.4372204351, elevation: 439.96, resolution: 1.0, horizontalCrs: 'EPSG:3794' },
+    { sourceId: 'se', latitude: 55.3992405778, longitude: 12.8879449398, elevation: 2.37, resolution: 1.0, horizontalCrs: 'EPSG:3006' },
+    { sourceId: 'no', latitude: 64.0849207407, longitude: 12.7014019197, elevation: 713.87, resolution: 1.0, horizontalCrs: 'EPSG:25833' },
+    { sourceId: 'nz', latitude: -42.6320777825, longitude: 173.2927139573, elevation: 163.99, resolution: 1.0, horizontalCrs: 'EPSG:2193' },
+    { sourceId: 'autas', latitude: -43.5296325713, longitude: 146.0703245063, elevation: 320.4, resolution: 2.0, horizontalCrs: 'EPSG:28355' },
+    { sourceId: 'beflanders', latitude: 51.0022010045, longitude: 4.311775791, elevation: 14.5, resolution: 1.0, horizontalCrs: 'EPSG:31370' },
+    { sourceId: 'bewallonie', latitude: 50.6540563904, longitude: 3.5675421213, elevation: 53.65, resolution: 0.5, horizontalCrs: 'EPSG:3812' },
+    { sourceId: 'cahrdem2', latitude: 49.5353439426, longitude: -72.1595444382, elevation: 221.57, resolution: 2, horizontalCrs: 'EPSG:3979' },
+    { sourceId: 'dkgreenland', latitude: 76.3509579568, longitude: -40.7085253227, elevation: 2728.19, resolution: 2.0, horizontalCrs: 'EPSG:3184' },
+    { sourceId: 'nlcaribischb', latitude: 17.4760005985, longitude: -62.9549991054, elevation: 176.77, resolution: 0.5, horizontalCrs: 'EPSG:32605' },
   ].filter(({ sourceId }) => regionalSources.has(sourceId));
   const sampleBatchSize = 16;
   for (let start = 0; start < checks.length; start += sampleBatchSize) {
