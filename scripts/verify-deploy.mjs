@@ -204,6 +204,16 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'dkgreenland', latitude: 76.3509579568, longitude: -40.7085253227, elevation: 2728.19, resolution: 2, horizontalCrs: 'EPSG:3184' },
+    // USGS Humboldt 2021 D21 classic LZW originals, read at native cell centers.
+    // These three members use G30D inside an otherwise native-LERC source.
+    ...[
+      [41.7575516897, -119.1050445679, 1683.65], // x32y463, row 5006, column 5006
+      [41.1274458676, -119.0847703813, 1211.63], // x32y456, row 5006, column 5006
+      [41.9950193704, -119.2335836372, 1809.36], // x31y466, row 8369, column 5006
+    ].map(([latitude, longitude, elevation]) => ({
+      sourceId: 'us1db', resolution: 1, horizontalCrs: 'EPSG:26911', verticalDatum: 'source-defined',
+      latitude, longitude, elevation, exactCell: true,
+    })),
     ...referenceCells,
   ].filter(({ sourceId }) => regionalSources.has(sourceId));
   const sampleBatchSize = 16;
@@ -217,13 +227,14 @@ async function verifyRegionalLookups(request, regionalSources) {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const { results } = await response.json();
     assert.equal(results.length, batch.length);
-    for (const [index, { sourceId, latitude, longitude, elevation, resolution, horizontalCrs }] of batch.entries()) {
+    for (const [index, { sourceId, latitude, longitude, elevation, resolution, horizontalCrs, verticalDatum, exactCell }] of batch.entries()) {
       const result = results[index];
-      if (result.sourceId !== sourceId && verifyFinerRegional(result, { latitude, longitude }, resolution, regionalSources)) continue;
+      if (!exactCell && result.sourceId !== sourceId && verifyFinerRegional(result, { latitude, longitude }, resolution, regionalSources)) continue;
       verifyRegionalResult(result, { latitude, longitude }, regionalSources);
       verifyDataset(result, { sourceId, resolution });
       if (horizontalCrs) assert.equal(result.horizontalCrs, horizontalCrs);
-      checkElevation(result, elevation, 0.02);
+      if (verticalDatum) assert.equal(result.verticalDatum, verticalDatum);
+      checkElevation(result, elevation, exactCell ? 0 : 0.02);
       console.log(`Verified ${sourceId} at ${result.elevation} m (regional ${resolution} m grid, ${result.verticalDatum}).`);
     }
   }
