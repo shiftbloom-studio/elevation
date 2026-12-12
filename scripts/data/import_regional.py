@@ -249,6 +249,15 @@ def index_source(client, entry):
     print(f"Verified regional source {source}: {count:,} sheets and {packed_bytes:,} packed bytes.")
 
 
+def native_publication_sources(selected, extra, entries):
+    plan = json.loads(Path(__file__).with_name("workers-regional-release.json").read_bytes())
+    retained = set(filter(None, plan.get("nativeSources", "").split(","))).intersection(selected)
+    additional = set(selected_sources(extra, entries)) if extra else set()
+    if not additional.issubset(selected):
+        raise ReleaseError("Additional native sources must be in the requested release.")
+    return retained | additional
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -260,6 +269,7 @@ def main():
     publish_cmd = commands.add_parser("publish")
     publish_cmd.add_argument("--release", required=True)
     publish_cmd.add_argument("--sources", required=True)
+    publish_cmd.add_argument("--native-sources", default="", help="Additional sources with verified native R2 indexes")
     commands.add_parser("verify").add_argument("--release", required=True)
     args = parser.parse_args()
     if args.command in ("publish", "verify") and not re.fullmatch(REGIONAL_RELEASE, args.release):
@@ -279,7 +289,8 @@ def main():
                 index_source(client, entry)
         elif args.command == "publish":
             selected = {source: entries[source] for source in selected_sources(args.sources, entries)}
-            publish_region(client, args.release, selected)
+            native = native_publication_sources(selected, args.native_sources, entries)
+            publish_region(client, args.release, selected, native_sources=native)
         else:
             verify_region(client, args.release, entries)
     except (ReleaseError, TransferError, ValueError) as error:

@@ -475,12 +475,14 @@ def main():
     parser.add_argument("--part-mib", type=int, default=128)
     options = parser.parse_args()
     archive = ARCHIVES.get(options.source)
+    regional = False
     if not archive:
         from regional_sources import load_regional_sources
 
         try:
             german = germany_sources().get(options.source)
-            archive = germany_archive(german) if german else regional_archive(load_regional_sources()[options.source])
+            regional = german is None
+            archive = regional_archive(load_regional_sources()[options.source]) if regional else germany_archive(german)
         except KeyError:
             parser.error(f"Unknown Mapterhorn source {options.source!r}.")
         except (OSError, ValueError, TransferError) as error:
@@ -492,7 +494,14 @@ def main():
 
     try:
         client, client_error = make_client(options.workers)
-        transfer(client, client_error, archive, part_bytes, options.workers)
+        if regional and object_head(client, client_error, archive.key) is None:
+            from transfer_regional_batch import GROUP, run_batch
+
+            # Interrupted regional jobs leave usable R2 parts and verified hash/TAR checkpoints.
+            run_batch(client, archive, part_bytes, math.ceil(archive.size / (part_bytes * GROUP)),
+                      options.workers, initialize=True)
+        else:
+            transfer(client, client_error, archive, part_bytes, options.workers)
     except (TransferError, ReleaseError) as error:
         print(str(error), file=sys.stderr)
         return 1

@@ -37,6 +37,10 @@ on:
         description: Comma-separated sources to publish, including earlier imports (defaults to the batch)
         required: false
         type: string
+      regional_native_sources:
+        description: Additional sources with verified native R2 indexes (existing native sources are retained)
+        required: false
+        type: string
       regional_release:
         description: Immutable regional release to publish or activate
         required: false
@@ -193,9 +197,10 @@ jobs:
           R2_BUCKET_EDIT_API_KEY: ${{ secrets.R2_BUCKET_EDIT_API_KEY }}
           REGIONAL_RELEASE: ${{ inputs.regional_release }}
           REGIONAL_SOURCES: ${{ needs.plan-regional.outputs.sources }}
+          NATIVE_SOURCES: ${{ inputs.regional_native_sources }}
         run: |
           python -u scripts/data/prepare_ostn15.py publish --when-sources "$REGIONAL_SOURCES"
-          python -u scripts/data/import_regional.py publish --release "$REGIONAL_RELEASE" --sources "$REGIONAL_SOURCES"
+          python -u scripts/data/import_regional.py publish --release "$REGIONAL_RELEASE" --sources "$REGIONAL_SOURCES" --native-sources "$NATIVE_SOURCES"
           python -u scripts/data/import_regional.py verify --release "$REGIONAL_RELEASE"
 
   archive:

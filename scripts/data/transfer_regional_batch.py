@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import ctypes as C
@@ -16,7 +17,7 @@ import uuid
 from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
 
-from packed_raster import put_immutable, r2_client, read_remote
+from r2_objects import put_immutable, r2_client, read_remote
 from r2_release import ReleaseError
 from regional_sources import load_regional_sources
 from transfer_glo30_archive import (
@@ -276,7 +277,7 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
 
 
 def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
-    if (archive.size % TAR_BLOCK or part_bytes <= 0 or part_bytes % TAR_BLOCK or groups < 1 or not 1 <= workers <= GROUP
+    if (archive.size % TAR_BLOCK or part_bytes <= 0 or part_bytes % TAR_BLOCK or groups < 1 or not 1 <= workers <= 16
             or not 1 <= math.ceil(archive.size / part_bytes) <= 10_000):
         raise TransferError("Invalid archive or multipart batch layout.")
     prefix = f"transfer-regional-v1/{archive.name}/{archive.md5}"
@@ -303,26 +304,32 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
         raise TransferError("TAR checkpoint offset differs from the multipart position.")
     streams = [StreamHash(library, name, position, state.get(name)) for name in ("MD5", "SHA256")]
     stop = min(count, last + groups * GROUP)
+    def transfer(number):
+        return read_part(client, archive, upload_id, number, part_bytes, inventory.get(number))
+
+    etags = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for first in range(last + 1, stop + 1, GROUP):
-            end = min(first + GROUP - 1, count)
-            etags = []
-            def transfer(number):
-                return read_part(client, archive, upload_id, number, part_bytes, inventory.get(number))
-            for body, etag in pool.map(transfer, range(first, end + 1)):
-                for stream in streams:
-                    stream.update(body)
-                index.feed(body)
-                etags.append(etag)
-                del body
+        pending = deque(pool.submit(transfer, n) for n in range(last + 1, min(last + workers, stop) + 1))
+        for number in range(last + 1, stop + 1):
+            body, etag = pending.popleft().result()
+            if number + workers <= stop:
+                pending.append(pool.submit(transfer, number + workers))
+            for stream in streams:
+                stream.update(body)
+            index.feed(body)
+            etags.append(etag)
+            del body
+            if number % GROUP and number != count:
+                continue
             state = {"tar": tar_state(index), "parts": etags, "rows": index.rows, "parent": previous,
                      **{stream.name: stream.checkpoint(index.position) for stream in streams}}
             data = encode(state)
-            immutable(client, f"{root}{end:05d}.json", data)
+            immutable(client, f"{root}{number:05d}.json", data)
             previous = hashlib.sha256(data).hexdigest()
             index.rows = []
             index.names.clear()
-            print(f"{archive.name}: checkpoint {end}/{count} at {index.position} bytes.", flush=True)
+            etags = []
+            print(f"{archive.name}: checkpoint {number}/{count} at {index.position} bytes.", flush=True)
     if stop == count:
         verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index)
         return True
@@ -337,8 +344,9 @@ def main():
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
     args = parser.parse_args()
-    if not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= GROUP:
-        parser.error("Choose 5–512 MiB parts, 1–2500 groups and 1–4 workers.")
+    if (not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= 16
+            or args.workers * args.part_mib > 2048):
+        parser.error("Choose 5–512 MiB parts, 1–2500 groups and 1–16 workers within a 2 GiB window.")
     try:
         archive = regional_archive(load_regional_sources()[args.source])
         complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)

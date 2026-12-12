@@ -120,6 +120,18 @@ class RegionalTransferTests(unittest.TestCase):
         with patch.object(batch, "source_range", read):
             return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize)
 
+    def test_normal_archive_command_reuses_incomplete_regional_upload(self):
+        import transfer_glo30_archive as command
+
+        self.s3.parts = {1: self.data[:512]}
+        with (patch("sys.argv", ["transfer_glo30_archive.py", "--source", "no", "--part-mib", "5"]),
+              patch.object(command, "regional_archive", return_value=self.archive),
+              patch.object(command, "make_client", return_value=(self.s3, ClientError)),
+              patch.object(batch, "run_batch", return_value=True) as resume,
+              patch.object(command, "upload_archive", side_effect=AssertionError("started a second upload"))):
+            self.assertEqual(command.main(), 0)
+        resume.assert_called_once_with(self.s3, self.archive, 5 * batch.MIB, 1, 8, initialize=True)
+
     def test_interrupted_existing_upload_resumes_both_digests_and_pax_index(self):
         self.s3.parts = {n: self.data[(n - 1) * 512:n * 512] for n in (1, 3, 5, 6)}
         self.s3.fail_key = "00004.json"
