@@ -19,6 +19,7 @@ if (job.action === 'fill') {
   assert.ok(Number.isInteger(job.groups) && job.groups >= 1 && job.groups <= 2500);
   command = ['scripts/data/transfer_regional_batch.py', '--source', job.source, '--groups', String(job.groups)];
   if (job.source === 'us1db') command.push('--initialize');
+  if (job.final === true) command.push('--require-complete');
 }
 const base = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']
   .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
