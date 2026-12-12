@@ -44,7 +44,7 @@ async function workerDetails(account, token, endpoint) {
   throw new Error(`Could not read elevation Worker ${endpoint} after 3 attempts (${failure}).`);
 }
 
-async function checkActiveBindings(account, token, desired, plan) {
+async function checkActiveBindings(account, token, desired, plan, exactVersion) {
   const [{ bindings }, { deployments }] = await Promise.all([
     workerDetails(account, token, 'settings'),
     workerDetails(account, token, 'deployments'),
@@ -60,6 +60,10 @@ async function checkActiveBindings(account, token, desired, plan) {
   const regional = active.get(regionalBinding);
   assert.ok(regional === plan.previousRelease || regional === desired[regionalBinding],
     'The active regional release differs from the planned rollout baseline.');
+  if (exactVersion) {
+    assert.equal(regional, desired[regionalBinding], 'The planned regional release is not active.');
+    assert.equal(versions[0].version_id, exactVersion, 'The planned Worker version is not active.');
+  }
   if (regional === plan.previousRelease) {
     assert.equal(versions[0].version_id, plan.previousVersion, 'The active Worker version differs from the verified rollout baseline.');
   }
@@ -71,10 +75,15 @@ async function prepare() {
   const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
   if (WORKERS_CI !== '1') return;
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
-  if (WORKERS_CI_BRANCH !== 'main') return;
+  const preview = /^codex\/(stage|ready|check|live)-regional-v([1-9]\d*)$/.exec(WORKERS_CI_BRANCH);
+  if (WORKERS_CI_BRANCH !== 'main' && !preview) return;
 
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
   const plan = JSON.parse(await readFile('scripts/data/workers-regional-release.json', 'utf8'));
+  if (preview) {
+    assert.ok(plan.requireStaged && plan.release === `mapterhorn-regional-v${preview[2]}`,
+      'Release preview does not match the checkpointed release plan.');
+  }
   const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
   assert.ok(/^[a-f0-9]{32}$/.test(account ?? '') && account === config.account_id && CLOUDFLARE_API_TOKEN,
     'Workers Builds is missing credentials for the configured Cloudflare account.');
@@ -82,7 +91,11 @@ async function prepare() {
     'The deployment must bind the GLO-30 fallback.');
   assert.ok(/^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$/.test(plan.previousRelease), 'Missing previous regional release.');
   assert.ok(/^[a-f0-9-]{36}$/.test(plan.previousVersion), 'Missing verified prior Worker version.');
-  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan);
+  const exactVersion = preview?.[1] === 'live'
+    ? JSON.parse(await readFile('scripts/data/expected-live-version.json', 'utf8')).version
+    : undefined;
+  if (preview?.[1] === 'live') assert.match(exactVersion ?? '', /^[a-f0-9-]{36}$/);
+  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan, exactVersion);
 
   const systemEnv = Object.fromEntries([
     'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
@@ -98,10 +111,14 @@ async function prepare() {
     execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit' });
     execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
       '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit' });
+    if (preview?.[1] === 'stage' || preview?.[1] === 'ready') {
+      execFileSync(python, ['scripts/data/stage_regional_index.py', preview[1]], { env: r2Env, stdio: 'inherit' });
+      return;
+    }
     execFileSync(python, ['scripts/data/import_glo30.py', 'verify'], { env: r2Env, stdio: 'inherit' });
     execFileSync(python, ['scripts/data/prepare_workers_rollout.py', '--previous-release', activeRelease],
       { env: r2Env, stdio: 'inherit' });
-    await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan);
+    await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan, exactVersion);
   } finally {
     await rm(venv, { recursive: true, force: true });
   }
