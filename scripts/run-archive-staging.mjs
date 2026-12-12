@@ -10,8 +10,16 @@ assert.match(branch, /^codex\/regional-recovery-\d+$/);
 const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
 const job = JSON.parse(readFileSync('scripts/data/archive-job.json', 'utf8'));
 assert.match(job.source, /^[a-z0-9]{2,30}$/);
-assert.equal(job.action, 'fill');
-assert.ok(Number.isInteger(job.first) && Number.isInteger(job.last));
+let command;
+if (job.action === 'fill') {
+  assert.ok(Number.isInteger(job.first) && Number.isInteger(job.last));
+  command = ['scripts/data/fill_regional_archive_parts.py', job.source, String(job.first), String(job.last)];
+} else {
+  assert.equal(job.action, 'archive');
+  assert.ok(Number.isInteger(job.groups) && job.groups >= 1 && job.groups <= 2500);
+  command = ['scripts/data/transfer_regional_batch.py', '--source', job.source, '--groups', String(job.groups)];
+  if (job.source === 'us1db') command.push('--initialize');
+}
 const base = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']
   .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
 const directory = mkdtempSync(join(tmpdir(), 'elevation-archive-'));
@@ -20,7 +28,7 @@ try {
   execFileSync('python3', ['-m', 'venv', directory], { stdio: 'inherit', env: base });
   execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', '-r',
     'scripts/data/requirements.txt'], { stdio: 'inherit', env: base });
-  execFileSync(python, ['-u', 'scripts/data/fill_regional_archive_parts.py', job.source, String(job.first), String(job.last)], {
+  execFileSync(python, ['-u', ...command], {
     stdio: 'inherit', env: { ...base, CF_ACCOUNT_ID: config.account_id,
       R2_BUCKET_EDIT_API_KEY: process.env.R2_BUCKET_EDIT_API_KEY ?? process.env.CLOUDFLARE_API_TOKEN },
   });
