@@ -137,6 +137,17 @@ class RegionalTransferTests(unittest.TestCase):
         self.assertFalse(self.s3.new_uploads)
         self.assertEqual(len(json.loads(self.s3.objects[self.archive.index_key][0])), 3)
 
+    def test_slow_trickling_range_yields_to_pinned_mirror(self):
+        import transfer_glo30_archive as command
+
+        stream = io.BytesIO(b"abc")
+        self.assertEqual(command.read_timed_range(stream, 3, 10), b"abc")
+        with patch.object(command.time, "monotonic", side_effect=[0, 0, 31]):
+            with self.assertRaises(TimeoutError):
+                command.read_timed_range(io.BytesIO(b"abc"), 3, 30)
+        primary, mirror = self.archive.urls
+        self.assertEqual(batch.replace(self.archive, mirror_first=True).urls, (mirror, primary))
+
     def test_normal_archive_command_reuses_incomplete_regional_upload(self):
         import transfer_glo30_archive as command
 
