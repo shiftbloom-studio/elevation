@@ -10,12 +10,12 @@ import struct
 import time
 import zlib
 
-from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError
 import numpy as np
 from rasterio.windows import Window
 
-from r2_release import MANIFEST_MAX_BYTES, ReleaseError, r2_credentials
+from r2_objects import CLIENT_CONFIG, put_immutable, r2_client, read_remote
+from r2_release import MANIFEST_MAX_BYTES, ReleaseError
 from transfer_glo30_archive import BUCKET
 
 
@@ -24,21 +24,6 @@ TILE_SIZE = 256
 TILE_BYTES = TILE_SIZE * TILE_SIZE * 4
 MAX_BLOCK_BYTES = TILE_BYTES + 1024
 FIXED_HEADER = struct.Struct("<4sHH4dII")
-CLIENT_CONFIG = Config(
-    connect_timeout=15, read_timeout=90, max_pool_connections=8,
-    retries={"mode": "standard", "total_max_attempts": 8},
-    s3={"addressing_style": "path"},
-)
-
-
-def r2_client(session):
-    endpoint, access_key, secret_key = r2_credentials()
-    return session.create_client(
-        "s3", region_name="auto", endpoint_url=endpoint, aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key, config=CLIENT_CONFIG.merge(Config(
-            request_checksum_calculation="when_required", response_checksum_validation="when_required",
-        )),
-    )
 
 
 def max_degree_bytes(width, height):
@@ -91,31 +76,6 @@ def pack_blocks(raster, window, output_path, vertical_epsg=0, *, horizontal_epsg
             vertical_epsg if horizontal_epsg is None else horizontal_epsg,
         ))
         output.write(struct.pack(f"<{len(offsets)}I", *offsets))
-
-
-def read_remote(operation, key):
-    try:
-        return operation(Bucket=BUCKET, Key=key)
-    except ClientError as error:
-        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
-            return None
-        raise
-
-
-def put_immutable(client, key, content, length, digest, content_type, metadata=None):
-    try:
-        result = client.put_object(
-            Bucket=BUCKET, Key=key, Body=content, ContentLength=length,
-            ContentMD5=base64.b64encode(digest).decode("ascii"),
-            ContentType=content_type, Metadata=metadata or {}, IfNoneMatch="*",
-        )
-    except ClientError as error:
-        if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
-            raise
-        # A previous attempt can commit before the client receives its response.
-        result = client.head_object(Bucket=BUCKET, Key=key)
-    if result.get("ETag", "").strip('"') != digest.hex():
-        raise ReleaseError(f"R2 object contents differ at {key}.")
 
 
 def download_raster(fetch, path, source_key, size, content_range=None):
