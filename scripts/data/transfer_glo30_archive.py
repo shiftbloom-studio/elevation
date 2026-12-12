@@ -30,6 +30,7 @@ class Archive:
     mirror_etag: str | None = None
     use_mirror: bool = True
     sha256: str | None = None
+    mirror_first: bool = False
 
     @property
     def key(self):
@@ -44,10 +45,11 @@ class Archive:
         primary = ((f"https://download.mapterhorn.com/sources/{self.name}.tar", self.etag),)
         if not self.use_mirror:
             return primary
-        return primary + (
+        mirror = (
             (f"https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/{self.name}.tar",
              self.mirror_etag or self.etag),
         )
+        return mirror + primary if self.mirror_first else primary + mirror
 
     @property
     def md5_metadata(self):
@@ -249,6 +251,19 @@ def md5(data=b""):
     return hashlib.md5(data, usedforsecurity=False)
 
 
+def read_timed_range(response, length, seconds):
+    deadline = time.monotonic() + seconds
+    data = bytearray()
+    while len(data) <= length:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Archive range stalled before its pinned mirror retry.")
+        chunk = response.read1(min(MIB, length + 1 - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
 def source_range(archive, start, end):
     length = end - start + 1
     last_error = None
@@ -262,7 +277,12 @@ def source_range(archive, start, end):
                         or response.headers.get("Content-Range") != f"bytes {start}-{end}/{archive.size}"
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise TransferError("incorrect range response or snapshot validator")
-                body = response.read(length + 1)
+                # A trickling HTTP body can outlive a runner despite a socket timeout.
+                # Give a pinned alternate origin a turn before the final slow-link retries.
+                if len(archive.urls) > 1 and attempt < 4:
+                    body = read_timed_range(response, length, max(30, length / (2 * MIB)))
+                else:
+                    body = response.read(length + 1)
                 if len(body) != length:
                     raise TransferError("incorrect range length")
                 return body
@@ -475,12 +495,14 @@ def main():
     parser.add_argument("--part-mib", type=int, default=128)
     options = parser.parse_args()
     archive = ARCHIVES.get(options.source)
+    regional = False
     if not archive:
         from regional_sources import load_regional_sources
 
         try:
             german = germany_sources().get(options.source)
-            archive = germany_archive(german) if german else regional_archive(load_regional_sources()[options.source])
+            regional = german is None
+            archive = regional_archive(load_regional_sources()[options.source]) if regional else germany_archive(german)
         except KeyError:
             parser.error(f"Unknown Mapterhorn source {options.source!r}.")
         except (OSError, ValueError, TransferError) as error:
@@ -492,7 +514,14 @@ def main():
 
     try:
         client, client_error = make_client(options.workers)
-        transfer(client, client_error, archive, part_bytes, options.workers)
+        if regional:
+            from transfer_regional_batch import GROUP, run_batch
+
+            # Interrupted regional jobs leave usable R2 parts and verified hash/TAR checkpoints.
+            run_batch(client, archive, part_bytes, math.ceil(archive.size / (part_bytes * GROUP)),
+                      options.workers, initialize=True)
+        else:
+            transfer(client, client_error, archive, part_bytes, options.workers)
     except (TransferError, ReleaseError) as error:
         print(str(error), file=sys.stderr)
         return 1
