@@ -1,1 +1,1 @@
-{"action": "archive", "source": "us1ha", "groups": 49, "final": true, "startGroup": 840, "throughGroup": 889}
+{"action": "archive", "source": "us1ib", "groups": 140, "final": false, "startGroup": 700, "throughGroup": 840}
