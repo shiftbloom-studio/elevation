@@ -76,6 +76,7 @@ interface Layer {
   priority: number;
   rasterRelease: string;
   nativeArchive?: NativeArchive;
+  packedMembers?: ReadonlySet<number>;
   name?: string;
   region?: string;
   license?: string;
@@ -98,6 +99,7 @@ interface Manifest {
 interface Raster {
   layer: Layer;
   member: number;
+  nativeArchive?: NativeArchive;
   west: number;
   south: number;
   east: number;
@@ -155,10 +157,25 @@ function parseManifest(value: unknown, release: string, options: ProjectedOption
         typeof rasterRelease !== 'string' || !RELEASE_PATTERN.test(rasterRelease)) {
       throw new Error('Invalid projected terrain layer resolution, priority or storage release');
     }
+    const nativeArchive = options.regional && layer.nativeArchive !== undefined
+      ? parseNativeArchive(layer.nativeArchive, id, rasterRelease) : undefined;
+    let packedMembers: Set<number> | undefined;
+    if (layer.packedMembers !== undefined) {
+      if (!nativeArchive || !Array.isArray(layer.packedMembers) || !layer.packedMembers.length) {
+        throw new Error('Invalid regional packed member list');
+      }
+      packedMembers = new Set<number>();
+      let previous = -1;
+      for (const member of layer.packedMembers) {
+        if (typeof member !== 'number' || !Number.isSafeInteger(member) || member <= previous) {
+          throw new Error('Invalid regional packed member ID');
+        }
+        packedMembers.add(member);
+        previous = member;
+      }
+    }
     layers.set(id, {
-      id, resolution, resolutions, verticalDatum, producer, attribution, priority, rasterRelease,
-      nativeArchive: options.regional && layer.nativeArchive !== undefined
-        ? parseNativeArchive(layer.nativeArchive, id, rasterRelease) : undefined,
+      id, resolution, resolutions, verticalDatum, producer, attribution, priority, rasterRelease, nativeArchive, packedMembers,
       name: typeof layer.name === 'string' ? layer.name : undefined,
       region: typeof layer.region === 'string' ? layer.region : undefined,
       license: typeof layer.license === 'string' ? layer.license : undefined,
@@ -262,6 +279,7 @@ function parseRasters(value: unknown, layers: Map<string, Layer>, regional: bool
     seen.add(key);
     return {
       layer, member, west, south, east, north, width, height, verticalDatum, valueScale, valueOffset,
+      nativeArchive: layer.packedMembers?.has(member) ? undefined : layer.nativeArchive,
       rowRotation, columnRotation, resolution, surveyYear,
     };
   });
@@ -402,7 +420,7 @@ export class ProjectedTerrain {
   private async getHeader(key: string, raster: Raster, manifest: Manifest, storage: TerrainStorage) {
     let result = this.headers.get(key);
     if (!result) {
-      const { width, height, layer: { nativeArchive } } = raster;
+      const { width, height, nativeArchive } = raster;
       const length = nativeArchive ? nativeRasterHeaderLength(width, height)
         : PACKED_HEADER_BYTES + (Math.ceil(width / TILE_SIZE) * Math.ceil(height / TILE_SIZE) + 1) * 4;
       if (length > maxHeaderBytes) throw new Error('Projected terrain raster index is too large');
@@ -480,7 +498,7 @@ export class ProjectedTerrain {
       for (const [index, rasters] of candidates.entries()) {
         if (elevations[index] !== null || attempt >= rasters.length) continue;
         const raster = rasters[attempt];
-        const extension = raster.layer.nativeArchive ? 'g30l' : 'g30';
+        const extension = raster.nativeArchive ? 'g30l' : 'g30';
         const key = `${raster.layer.rasterRelease}/rasters/${raster.layer.id}/${raster.member}.${extension}`;
         const group = groups.get(key) ?? { raster, points: [] };
         group.points.push(index);
@@ -499,8 +517,8 @@ export class ProjectedTerrain {
           : (projection.converter ??= proj4('EPSG:4326', projection.definition));
         const source = { sourceId: raster.layer.id, horizontalCrs: projection.label };
         const { rowRotation, columnRotation, verticalDatum, valueScale, valueOffset } = raster;
-        const nativeTile = raster.layer.nativeArchive && 'nodata' in header
-          ? { archive: raster.layer.nativeArchive, nodata: header.nodata } : undefined;
+        const nativeTile = raster.nativeArchive && 'nodata' in header
+          ? { archive: raster.nativeArchive, nodata: header.nodata } : undefined;
         const tileSize = 'memberOffset' in header ? NATIVE_TILE_SIZE : TILE_SIZE;
         const determinant = header.xStep * header.yStep + rowRotation * columnRotation;
         if (!Number.isFinite(determinant) || determinant <= 0) throw new Error('Invalid projected terrain affine');
