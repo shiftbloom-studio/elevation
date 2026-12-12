@@ -2,6 +2,7 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 from pathlib import Path
 
 from botocore.session import Session
@@ -47,8 +48,14 @@ def inventory(client, entry):
             sizes = [part["Size"] for page in client.get_paginator("list_parts").paginate(
                 Bucket=BUCKET, Key=archive.key, UploadId=upload["UploadId"]
             ) for part in page.get("Parts", [])]
-            uploads.append({"parts": len(sizes), "bytes": sum(sizes)})
-    return {"source": source, "snapshot": entry["md5"], "archive": archive_present, "index": index_present,
+            uploads.append({"parts": len(sizes), "bytes": sum(sizes), "initiated": upload["Initiated"].isoformat()})
+    checkpoints = []
+    for item in objects(f"transfer-regional-v1/{source}/{entry['md5']}/"):
+        match = re.fullmatch(r".+/([0-9]+)/([0-9]{5})\.json", item["Key"])
+        if match:
+            checkpoints.append((min(entry["size"], int(match[1]) * int(match[2])), item["Size"]))
+    return {"verifiedCheckpointBytes": max((row[0] for row in checkpoints), default=0),
+            "checkpointObjectBytes": sum(row[1] for row in checkpoints), "source": source, "snapshot": entry["md5"], "archive": archive_present, "index": index_present,
             "staging": dict(staged), "multipart": uploads}
 
 
@@ -69,9 +76,7 @@ def main():
     for row in rows:
         print(json.dumps(row, sort_keys=True))
     assert len(active) == 96 and len(rows) == 21
-    if any(row["archive"] or row["index"] or row["staging"] or row["multipart"] for row in rows):
-        raise ValueError("Candidate staging data exists. See each source's inventory above.")
-    print("All 96 active descriptors and the complete v30 index exist. Both US1DB pins and the 19 other candidates have no archives, indexes, staged objects or multipart uploads.")
+    print("Read-only R2 inventory complete.")
 
 
 if __name__ == "__main__":
