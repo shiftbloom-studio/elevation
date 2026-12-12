@@ -41,6 +41,7 @@ class NativeStagingBenchmark:
         self.lock = threading.Lock()
         self.responses = {key: 0 for key in ("attempts", "retries", "throttles", "serverErrors", "networkErrors")}
         self.measured = []
+        self.fresh_tiffs = 0
         self.suspended = False
 
     def __enter__(self):
@@ -80,6 +81,7 @@ class NativeStagingBenchmark:
         start, cpu = time.monotonic(), time.process_time()
         throttle, before = self.throttled_usec(), self.responses.copy()
         values = list(self.pools.get(mode, default_pool).map(func, group))
+        self.fresh_tiffs += len(group)
         elapsed, cpu_used = time.monotonic() - start, time.process_time() - cpu
         end = self.throttled_usec()
         throttled = None if throttle is None or end is None else max(0, end - throttle)
@@ -96,10 +98,12 @@ class NativeStagingBenchmark:
     def __exit__(self, exc_type, exc_value, traceback):
         self.stack.close()
         self.client.meta.events.unregister("needs-retry.s3", self.observe_response)
-        passed = exc_type is None and not self.suspended and (not self.pair or qualified(self.measured, self.pair))
+        pilot = self.job.get("pilot") is True
+        passed = (exc_type is None and not self.suspended and (not pilot or self.fresh_tiffs >= 1024)
+                  and (not self.pair or qualified(self.measured, self.pair)))
         print(("NATIVE_CONCURRENCY_TRIAL " if self.pair else "NATIVE_CONCURRENCY_GUARD ") + json.dumps({
             **{k: self.job[k] for k in ("source", "snapshot", "first", "stop")},
-            "ordinaryThreads": self.ordinary, "completedNormally": exc_type is None, "qualified": passed,
+            "ordinaryThreads": self.ordinary, "freshTiffs": self.fresh_tiffs, "completedNormally": exc_type is None, "qualified": passed,
             "suspended": self.suspended, "responses": self.responses, "groups": self.measured,
         }, separators=(",", ":")), flush=True)
         if exc_type is None and not passed:

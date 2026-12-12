@@ -46,6 +46,8 @@ def run_job(job):
         keys.add("trial")
     elif tuned:
         keys.add("threads")
+        if job.get("pilot") is True and job["threads"] == 16:
+            keys.add("pilot")
     if set(job) != keys or job["snapshot"] != entry["md5"]:
         raise ValueError("Native job must identify the exact approved archive snapshot.")
     if not index and job["action"] != "native-stage":
