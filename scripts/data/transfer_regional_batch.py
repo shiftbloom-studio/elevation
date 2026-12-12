@@ -5,6 +5,7 @@ import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import ctypes as C
 from ctypes.util import find_library
@@ -361,12 +362,17 @@ def main():
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
     parser.add_argument("--require-complete", action="store_true", help="Require a verified archive and TIFF index after the batch.")
+    parser.add_argument("--mirror-first", action="store_true", help="Prefer the verified Source Cooperative mirror")
     args = parser.parse_args()
     if (not 5 <= args.part_mib <= 512 or not 1 <= args.groups <= 2500 or not 1 <= args.workers <= 16
             or args.workers * args.part_mib > 2048):
         parser.error("Choose 5–512 MiB parts, 1–2500 groups and 1–16 workers within a 2 GiB window.")
     try:
         archive = regional_archive(load_regional_sources()[args.source])
+        if args.mirror_first:
+            if not archive.use_mirror:
+                raise TransferError(f"{archive.name}: no matching mirror is pinned.")
+            archive = replace(archive, mirror_first=True)
         complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)
         if args.require_complete and not complete:
             raise TransferError(f"{archive.name}: further batches are required for completion.")
