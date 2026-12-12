@@ -70,7 +70,7 @@ class IncrementalIndexTests(unittest.TestCase):
         self.next = "mapterhorn-regional-v32"
         self.compiler = stage.current_compiler()
 
-    def build(self, reuse, bad_target=False):
+    def build(self, reuse, bad_target=False, striped=False):
         client = Bucket()
         bins = {}
         for (lat, lon), count in { (40, 0): 751, (41, 0): 1, (42, 0): 2 }.items():
@@ -90,7 +90,19 @@ class IncrementalIndexTests(unittest.TestCase):
         def verified(_client, release, *args, **kwargs):
             return active if release == self.base else json.loads(client.items[release + "/manifest.json"])
         with patch.object(stage, "load_descriptors", return_value=(bins, dict(manifest))), patch.object(stage, "verify_region", side_effect=verified):
-            stage.assemble_index(client, plan, {"aa": {}, "bb": {}})
+            entries = {"aa": {}, "bb": {}}
+            if striped:
+                checkpoint = self.next + "/build-index-v1/"
+                stage.assemble_index(client, plan, entries, stripe=1)
+                self.assertEqual([key for key in client.items if key.startswith(checkpoint)], [checkpoint + "1.json"])
+                partial = dict(client.items)
+                stage.assemble_index(client, plan, entries, stripe=1)
+                self.assertEqual(client.items, partial)
+                stage.assemble_index(client, plan, entries, stripe=0)
+                self.assertEqual({key for key in client.items if key.startswith(checkpoint)},
+                                 {checkpoint + str(i) + ".json" for i in range(3)})
+                self.assertNotIn(self.next + "/manifest.json", client.items)
+            stage.assemble_index(client, plan, entries)
         return client
 
     def test_exact_equivalence_for_direct_subdivided_and_changed_degrees(self):
@@ -98,6 +110,13 @@ class IncrementalIndexTests(unittest.TestCase):
         self.assertEqual(full.items, fast.items)
         self.assertEqual(set(fast.copies), {self.next + "/index/" + k for k in ("40/0.json", "40/0/0/0.json", "41/0.json")})
         self.assertFalse(full.copies)
+
+    def test_disjoint_retriable_stages_produce_the_same_bytes_after_full_validation(self):
+        with patch.object(stage, "DEGREES_PER_BATCH", 1):
+            serial = self.build(True)
+            parallel = self.build(True, striped=True)
+        self.assertEqual(serial.items, parallel.items)
+        self.assertCountEqual(serial.copies, parallel.copies)
 
     def test_only_the_reviewed_validation_change_can_reuse_a_different_module(self):
         before = {**self.compiler, "regional_index.py": "37b099f39f981dab984c9808b84fd98ee2e1277f64a59fad4934993691d6768c"}

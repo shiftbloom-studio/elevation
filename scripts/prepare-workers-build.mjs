@@ -75,7 +75,7 @@ async function prepare() {
   const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
   if (WORKERS_CI !== '1') return;
   assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
-  const preview = /^codex\/(stage|ready|check|live)-regional-v([1-9]\d*)$/.exec(WORKERS_CI_BRANCH);
+  const preview = /^codex\/(stage(?:-even|-odd)?|ready|check|live)-regional-v([1-9]\d*)$/.exec(WORKERS_CI_BRANCH);
   if (WORKERS_CI_BRANCH !== 'main' && !preview) return;
 
   const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
@@ -111,7 +111,7 @@ async function prepare() {
     execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit' });
     execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
       '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit' });
-    if (preview?.[1] === 'stage' || preview?.[1] === 'ready') {
+    if (preview && ['stage', 'stage-even', 'stage-odd', 'ready'].includes(preview[1])) {
       execFileSync(python, ['scripts/data/stage_regional_index.py', preview[1]], { env: r2Env, stdio: 'inherit' });
       return;
     }

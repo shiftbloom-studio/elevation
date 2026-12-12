@@ -132,7 +132,7 @@ def verify_children(client, release, degrees):
         list(pool.map(verify, degrees))
 
 
-def assemble_index(client, task, entries):
+def assemble_index(client, task, entries, *, stripe=None):
     release, previous = task["release"], task["previousRelease"]
     valid_release(release)
     valid_release(previous)
@@ -180,7 +180,10 @@ def assemble_index(client, task, entries):
         raise ReleaseError("Unexpected staging checkpoint in the target release.")
     deadline = monotonic() + PREVIEW_BUDGET_SECONDS
     with ThreadPoolExecutor(max_workers=8) as executor, ThreadPoolExecutor(max_workers=COPY_WORKERS) as copies:
-        for index, batch in enumerate(batches):
+        # Zero-based even and odd checkpoint numbers own disjoint, deterministic degree bins.
+        indexes = range(len(batches)) if stripe is None else range(stripe, len(batches), 2)
+        for index in indexes:
+            batch = batches[index]
             key = keys[index]
             if key in present:
                 continue
@@ -200,6 +203,9 @@ def assemble_index(client, task, entries):
             })
             present.add(key)
             print(f"Verified {release} index checkpoint {index + 1}/{len(batches)}.", flush=True)
+
+        if stripe is not None:
+            return
 
         index_count = 0
         for index, checkpoint in enumerate(executor.map(lambda key: read_json(client, key), keys)):
@@ -224,7 +230,7 @@ if __name__ == "__main__":
     if not plan.get("requireStaged"):
         raise SystemExit("Select a checkpointed regional release.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("stage", "ready"))
+    parser.add_argument("mode", choices=("stage", "stage-even", "stage-odd", "ready"))
     args = parser.parse_args()
     client = r2_client(Session(), connections=COPY_WORKERS)
     entries = load_regional_sources()
@@ -232,4 +238,4 @@ if __name__ == "__main__":
         check_published_region(client, plan["release"], plan["sources"].split(","), entries,
                                plan["nativeSources"].split(","))
     else:
-        assemble_index(client, plan, entries)
+        assemble_index(client, plan, entries, stripe={"stage-even": 0, "stage-odd": 1}.get(args.mode))
