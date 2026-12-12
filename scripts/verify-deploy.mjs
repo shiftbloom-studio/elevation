@@ -203,6 +203,7 @@ async function verifyRegionalLookups(request, regionalSources) {
     { sourceId: 'ukengland', latitude: 53.53039929111773, longitude: -2.736152390133053, elevation: 118.17, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukscotland', latitude: 59.849789897896, longitude: -1.317004046693, elevation: 37.38, resolution: 1, horizontalCrs: 'EPSG:27700' },
     { sourceId: 'ukwales', latitude: 51.666574789063, longitude: -4.788417317537, elevation: 106.92, resolution: 1, horizontalCrs: 'EPSG:27700' },
+    { sourceId: 'dkgreenland', latitude: 76.3509579568, longitude: -40.7085253227, elevation: 2728.19, resolution: 2, horizontalCrs: 'EPSG:3184' },
     ...referenceCells,
   ].filter(({ sourceId }) => regionalSources.has(sourceId));
   const sampleBatchSize = 16;
