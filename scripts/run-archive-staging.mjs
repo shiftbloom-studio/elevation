@@ -18,6 +18,8 @@ if (job.action === 'fill') {
   assert.equal(job.action, 'archive');
   assert.ok(Number.isInteger(job.groups) && job.groups >= 1 && job.groups <= 2500);
   command = ['scripts/data/transfer_regional_batch.py', '--source', job.source, '--workers', '8', '--groups', String(job.groups)];
+  assert.ok(Number.isInteger(job.startGroup) && job.startGroup >= 0);
+  command.push('--minimum-start-group', String(job.startGroup));
   if (job.source === 'us1db') command.push('--initialize');
   if (job.source === 'no') command.push('--mirror-first');
   if (job.final === true) command.push('--require-complete');

@@ -294,8 +294,9 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
     print(f"{archive.name}: verified all {archive.size} bytes, MD5 {checksum}, SHA-256 {sha256}, and {len(index.rows)} TIFFs.")
 
 
-def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
-    if (archive.size % TAR_BLOCK or part_bytes <= 0 or part_bytes % TAR_BLOCK or groups < 1 or not 1 <= workers <= 16
+def run_batch(client, archive, part_bytes, groups, workers, initialize=False, *, minimum_start_group=0):
+    if (archive.size % TAR_BLOCK or part_bytes <= 0 or part_bytes % TAR_BLOCK or groups < 1 or minimum_start_group < 0
+            or not 1 <= workers <= 16
             or not 1 <= math.ceil(archive.size / part_bytes) <= 10_000):
         raise TransferError("Invalid archive or multipart batch layout.")
     prefix = f"transfer-regional-v1/{archive.name}/{archive.md5}"
@@ -311,6 +312,10 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False):
     inventory = listed_parts(client, archive, upload_id, part_bytes)
     numbers = checkpoint_numbers(client, root, count)
     last = numbers[-1] if numbers else 0
+    expected_part = min(count, minimum_start_group * GROUP)
+    if last < expected_part:
+        raise TransferError(f"{archive.name}: R2 is at part {last}, behind the required starting part {expected_part}.")
+    print(f"{archive.name}: resuming at verified part {last}/{count}.", flush=True)
     data = stored_bytes(client, f"{root}{last:05d}.json") if last else None
     if last and data is None:
         raise TransferError("Missing multipart checkpoint.")
@@ -359,6 +364,8 @@ def main():
     parser.add_argument("--source", required=True)
     parser.add_argument("--part-mib", type=int, default=128)
     parser.add_argument("--groups", type=int, default=16, help="Four multipart parts per group.")
+    parser.add_argument("--minimum-start-group", type=int, default=0,
+                        help="Require a durable R2 checkpoint covering this many four-part groups before reading.")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
     parser.add_argument("--require-complete", action="store_true", help="Require a verified archive and TIFF index after the batch.")
@@ -373,7 +380,8 @@ def main():
             if not archive.use_mirror:
                 raise TransferError(f"{archive.name}: no matching mirror is pinned.")
             archive = replace(archive, mirror_first=True)
-        complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize)
+        complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize,
+                             minimum_start_group=args.minimum_start_group)
         if args.require_complete and not complete:
             raise TransferError(f"{archive.name}: further batches are required for completion.")
         print(f"{archive.name}: {'complete' if complete else 'more batches required'}.", flush=True)
