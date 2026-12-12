@@ -122,13 +122,64 @@ class RegionalTransferTests(unittest.TestCase):
         self.s3.active_metadata = self.archive.object_metadata
         self.reads = []
 
-    def advance(self, groups=1, initialize=False):
+    def advance(self, groups=1, initialize=False, *, minimum_start_group=0, through_group=None):
         def read(archive, start, end):
             self.assertEqual(self.archive, archive)
             self.reads.append(start)
             return self.data[start:end + 1]
         with patch.object(batch, "source_range", read):
-            return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize)
+            return batch.run_batch(self.s3, self.archive, 512, groups, 2, initialize,
+                                   minimum_start_group=minimum_start_group, through_group=through_group)
+
+    def test_absolute_end_is_idempotent_and_requires_durable_progress(self):
+        with self.assertRaisesRegex(TransferError, "saved part 4/40, short"):
+            self.advance(through_group=2)
+        self.assertFalse(self.advance(through_group=2))
+        self.reads.clear()
+        self.assertFalse(self.advance(through_group=2))
+        self.assertFalse(self.reads)
+        self.assertFalse(self.advance(groups=7, through_group=3))
+        self.assertEqual(len(self.reads), 4)
+
+    def test_scheduled_batch_requires_previous_durable_checkpoint(self):
+        self.assertFalse(self.advance())
+        self.reads.clear()
+        with self.assertRaisesRegex(TransferError, "at part 4, behind the required starting part 8"):
+            self.advance(minimum_start_group=2)
+        self.assertEqual(self.reads, [])
+        self.assertFalse(self.advance(minimum_start_group=1))
+        self.assertEqual(min(self.reads), 4 * 512)
+
+    def test_recovers_longest_matching_chain_after_upload_handle_changes(self):
+        self.assertFalse(self.advance(2))
+        self.s3.ids = ["another-handle"]
+        self.reads.clear()
+        self.assertFalse(self.advance(minimum_start_group=2))
+        self.assertEqual(min(self.reads), 8 * 512)
+        self.s3.ids = ["third-handle"]
+        self.assertTrue(self.advance(100, minimum_start_group=3))
+        self.assertEqual(self.s3.objects[self.archive.key][0], self.data)
+
+    def test_does_not_adopt_historical_bytes_missing_from_live_upload(self):
+        self.assertFalse(self.advance(2))
+        self.s3.ids = ["another-handle"]
+        del self.s3.parts[7]
+        self.reads.clear()
+        with self.assertRaisesRegex(TransferError, "at part 4, behind"):
+            self.advance(minimum_start_group=2)
+        self.assertFalse(self.reads)
+        self.assertFalse(self.advance(minimum_start_group=1))
+        self.assertEqual(min(self.reads), 4 * 512)
+        self.assertEqual(self.s3.parts[7], self.data[6 * 512:7 * 512])
+
+    def test_rejects_replaced_part_before_restoring_foreign_checkpoint(self):
+        self.assertFalse(self.advance(2))
+        self.s3.ids = ["another-handle"]
+        self.s3.parts[2] = b"!" * 512
+        self.reads.clear()
+        with self.assertRaisesRegex(TransferError, "R2 part 2 changed"):
+            self.advance(minimum_start_group=2)
+        self.assertFalse(self.reads)
 
     def test_rebuilds_an_index_of_a_completed_legacy_archive_from_r2(self):
         self.s3.objects[self.archive.key] = (self.data, quoted(self.data), self.archive.object_metadata)
