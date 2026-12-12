@@ -251,42 +251,45 @@ def md5(data=b""):
     return hashlib.md5(data, usedforsecurity=False)
 
 
-def read_timed_range(response, length, seconds):
+def read_timed_range(response, data, length, seconds):
     deadline = time.monotonic() + seconds
-    data = bytearray()
-    while len(data) <= length:
+    while len(data) < length:
         if time.monotonic() >= deadline:
-            raise TimeoutError("Archive range stalled before its pinned mirror retry.")
-        chunk = response.read1(min(MIB, length + 1 - len(data)))
+            raise TimeoutError("Pinned archive range stalled.")
+        chunk = response.read1(min(MIB, length - len(data)))
         if not chunk:
-            break
+            raise TransferError("Incomplete pinned archive range.")
         data.extend(chunk)
-    return bytes(data)
+    if response.read1(1):
+        raise TransferError("The pinned range response exceeded the requested length.")
 
 
 def source_range(archive, start, end):
     length = end - start + 1
     last_error = None
+    data = bytearray()
     for attempt in range(6):
+        received = len(data)
+        next_byte = start + received
         url, etag = archive.urls[attempt % len(archive.urls)]
-        request = urllib.request.Request(url, headers={**SOURCE_HEADERS, "If-Match": etag, "Range": f"bytes={start}-{end}"})
+        request = urllib.request.Request(url, headers={**SOURCE_HEADERS, "If-Match": etag, "Range": f"bytes={next_byte}-{end}"})
         try:
             with urllib.request.urlopen(request, timeout=90) as response:
                 if (response.status != 206 or response.geturl() != url
                         or response.headers.get("ETag") != etag
-                        or response.headers.get("Content-Range") != f"bytes {start}-{end}/{archive.size}"
+                        or response.headers.get("Content-Range") != f"bytes {next_byte}-{end}/{archive.size}"
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise TransferError("incorrect range response or snapshot validator")
-                # A trickling HTTP body can outlive a runner despite a socket timeout.
-                # Give a pinned alternate origin a turn before the final slow-link retries.
-                if len(archive.urls) > 1 and attempt < 4:
-                    body = read_timed_range(response, length, max(30, length / (2 * MIB)))
-                else:
-                    body = response.read(length + 1)
-                if len(body) != length:
-                    raise TransferError("incorrect range length")
-                return body
+                # Resume at the first unread byte, including for single-origin snapshots.
+                # Each response is tied to the same pinned TAR by its own ETag and range.
+                remaining = length - received
+                deadline = max(30, remaining / (2 * MIB)) if attempt < 4 else max(90, remaining / (MIB / 2))
+                read_timed_range(response, data, length, deadline)
+                return bytes(data)
         except (OSError, http.client.HTTPException, TransferError) as error:
+            if len(data) == length:
+                # The response body did not end correctly. Retry this response's bytes.
+                del data[received:]
             last_error = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
             if attempt < 5:
                 time.sleep(min(2 ** attempt, 8))

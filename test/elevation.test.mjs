@@ -273,7 +273,7 @@ function workerFixture(globalRelease, degrees, us, germany, iceland, regional) {
   return { request: (request) => worker.fetch(request, env, {}), reads };
 }
 
-test('samples an ETag-pinned native LERC block and uses GLO-30 over a sparse block', async () => {
+function nativeLercFixture() {
   const regionalRelease = 'mapterhorn-regional-native-fixture';
   const globalRelease = 'glo30-native-fixture';
   const source = 'nativefixture';
@@ -326,6 +326,11 @@ test('samples an ETag-pinned native LERC block and uses GLO-30 over a sparse blo
   const degrees = [[0, 0, packDegree(0, 0, [[225, 75, 4.5]])]];
   const valid = { latitude: 0.75, longitude: 0.25 };
   const sparse = { latitude: 0.75, longitude: 0.75 };
+  return { regional, globalRelease, degrees, valid, sparse, source, archiveKey, blockOffset, block, etag };
+}
+
+test('samples an ETag-pinned native LERC block and uses GLO-30 over a sparse block', async () => {
+  const { regional, globalRelease, degrees, valid, sparse, source, archiveKey, blockOffset, block, etag } = nativeLercFixture();
   const { request, reads } = workerFixture(globalRelease, degrees, undefined, undefined, undefined, regional);
   const response = await request(batch([valid, sparse, valid]));
   assert.equal(response.status, 200);
@@ -340,9 +345,55 @@ test('samples an ETag-pinned native LERC block and uses GLO-30 over a sparse blo
     key: archiveKey, range: { offset: blockOffset, length: block.length }, onlyIf: { etagMatches: etag },
   }]);
 
-  const changed = { ...regional, release: `${regionalRelease}-changed`, archiveEtags: new Map([[archiveKey, 'other']]) };
+  const changed = { ...regional, release: `${regional.release}-changed`, archiveEtags: new Map([[archiveKey, 'other']]) };
   const changedFixture = workerFixture(globalRelease, degrees, undefined, undefined, undefined, changed);
   assert.equal((await changedFixture.request(batch([valid]))).status, 503);
+});
+
+test('routes native and losslessly packed members of the same regional layer independently', async () => {
+  const { regional, globalRelease, valid, source, archiveKey, etag } = nativeLercFixture();
+  const member = 65536;
+  const layer = { ...regional.layers[0], packedMembers: [member] };
+  const packedKey = `${layer.rasterRelease}/rasters/${source}/${member}.g30`;
+  const packed = packRaster({
+    width: 16, height: 8, west: 0.25, north: 0.375, step: 1 / 64, reference: 4326, magic: 'G30D',
+  }, [[0, 0, -21.125]]);
+  const point = { latitude: 0.37, longitude: 0.26 };
+  const hole = { latitude: 0.36, longitude: 0.28 };
+  const degrees = [[0, 0, packDegree(0, 0, [[84, 192, 17.75]])]];
+  const mixed = {
+    ...regional, release: `${regional.release}-mixed`, layers: [layer],
+    indexes: [['0/0', { rasters: [
+      ...regional.indexes[0][1].rasters, [source, member, 0.25, 0.25, 0.5, 0.375, 16, 8, 'EPSG:5703'],
+    ] }]],
+    objects: [...regional.objects, [packedKey, packed]],
+  };
+  const { request, reads } = workerFixture(globalRelease, degrees, undefined, undefined, undefined, mixed);
+  const response = await request(batch([point, valid, hole]));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.deepEqual(results.map(({ sourceId, elevation }) => [sourceId, elevation]),
+    [[source, -21.12], [source, 37.63], [undefined, 17.75]]);
+  assert.equal(results[0].verticalDatum, 'EPSG:5703');
+  assert.equal(results[0].horizontalCrs, 'EPSG:4326');
+  assert.equal(results[0].resolution, 1);
+  assert.equal(results[2].dataset, 'glo30');
+  assert.ok(reads.some(({ key }) => key === packedKey));
+  assert.deepEqual(reads.filter(({ key }) => key === archiveKey).map(({ onlyIf }) => onlyIf), [{ etagMatches: etag }]);
+  const missing = { ...mixed, release: `${mixed.release}-missing`, objects: regional.objects };
+  const missingFixture = workerFixture(globalRelease, degrees, undefined, undefined, undefined, missing);
+  assert.equal((await missingFixture.request(batch([point]))).status, 503);
+});
+
+test('rejects malformed or ambiguous regional packed member declarations', async () => {
+  const { regional, globalRelease, valid } = nativeLercFixture();
+  const declarations = [null, [], [1, 0], [1, 1], [-1], [1.5], [2 ** 53], ['0']].map(packedMembers => ({ packedMembers }));
+  declarations.push({ packedMembers: [0], nativeArchive: undefined });
+  for (const [i, declaration] of declarations.entries()) {
+    const changed = { ...regional, release: `${regional.release}-invalid-${i}`, layers: [{ ...regional.layers[0], ...declaration }] };
+    const { request } = workerFixture(globalRelease, [], undefined, undefined, undefined, changed);
+    assert.equal((await request(batch([valid]))).status, 503, JSON.stringify(declaration));
+  }
 });
 
 test('invalidates API validators when an active raster changes even if the point still uses the same source', async () => {
