@@ -12,6 +12,7 @@ from packed_raster import r2_client
 from regional_grid import RESOLUTION_CORRECTIONS
 from regional_index import INDEX_KEY, SUBDIVISIONS, child_bins, encode_json, read_json, valid_raster, verify_region
 from regional_sources import load_regional_sources, native_raster_release, raster_release, shard_count
+from stage_native_lerc import MEMBER_STRIDE, native_tiff_metadata
 from transfer_glo30_archive import BUCKET, regional_archive, verify_index, verify_metadata
 from verify_packed_pixels import verify_live_pixels
 
@@ -42,7 +43,7 @@ def verify_source(client, entry, native, split_degrees, ground_resolution):
     archive = regional_archive(entry)
     head = client.head_object(Bucket=BUCKET, Key=archive.key)
     verify_metadata(archive, head, head["ETag"])
-    verify_index(client, archive, client.head_object(Bucket=BUCKET, Key=archive.index_key), head["ETag"])
+    rows = verify_index(client, archive, client.head_object(Bucket=BUCKET, Key=archive.index_key), head["ETag"])
 
     release = native_raster_release(entry) if native else raster_release(entry)
     descriptor = read_json(client, f"{release}/source.json")
@@ -54,6 +55,7 @@ def verify_source(client, entry, native, split_degrees, ground_resolution):
         raise ValueError(f"{source}: descriptor differs from the stored original.")
     packed_members = set()
     shards = shard_count(entry)
+    missing_native = set(range(entry["tiffCount"])) if native else set()
     expected = {}
     routing = defaultdict(int)
     tiffs = 0
@@ -76,6 +78,11 @@ def verify_source(client, entry, native, split_degrees, ground_resolution):
             if name in expected or not valid_raster(record, layer, resolutions) or size <= 0:
                 raise ValueError(f"{source}: inconsistent object receipt for {name}.")
             expected[name] = size
+            if native:
+                ordinal, remainder = divmod(record[1], MEMBER_STRIDE)
+                if remainder or ordinal % shards != shard or ordinal not in missing_native:
+                    raise ValueError(f"{source}: duplicate or misplaced TIFF member at {name}.")
+                missing_native.remove(ordinal)
             published = published_record(record, layer, ground_resolution)
             digest = record_digest(published)
             leaves = list(expected_leaves(published, split_degrees))
@@ -84,6 +91,13 @@ def verify_source(client, entry, native, split_degrees, ground_resolution):
             for leaf in leaves:
                 routing[leaf] += digest
 
+    for ordinal in sorted(missing_native):
+        _, _, blocks = native_tiff_metadata(client, archive, head["ETag"], rows[ordinal])
+        if any(length for _, length in blocks):
+            raise ValueError(f"{source}: nonempty original TIFF {ordinal} is missing from the index.")
+    if missing_native:
+        print(f"{source}: reread {len(missing_native)} omitted original TIFFs, all with zero populated blocks. "
+              f"Ordinals: {sorted(missing_native)}", flush=True)
     count, total = len(expected), sum(expected.values())
     if len({int(name.split(".")[0]) for name in expected}) != count:
         raise ValueError(f"{source}: duplicate member IDs across formats.")
