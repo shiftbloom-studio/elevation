@@ -27,13 +27,23 @@ from transfer_glo30_archive import BUCKET
 DEGREES_PER_BATCH = 24
 PREVIEW_BUDGET_SECONDS = 10 * 60
 COPY_WORKERS = 24
-COMPILER_FILES = ("regional_index.py", "regional_grid.py")
+COMPILER_FILES = ("regional_index.py", "regional_grid.py", "r2_release.py")
 SINGLE_PART_ETAG = re.compile(r'"[0-9a-f]{32}"')
 
 
-def compiler_matches(previous):
+def current_compiler():
     directory = Path(__file__).parent
-    return previous == {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in COMPILER_FILES}
+    return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in COMPILER_FILES}
+
+
+def compiler_matches(previous, current):
+    if previous == current:
+        return True
+    # The sole index-module change in 3b0c0d2 rejects malformed packedMembers in a descriptor.
+    # It does not change any accepted input, degree assignment, sorting, serialization or size limit.
+    before = "37b099f39f981dab984c9808b84fd98ee2e1277f64a59fad4934993691d6768c"
+    after = "56c232ca414703225a94be30107ad66ea680437218a191caa53687095d4fdba6"
+    return current["regional_index.py"] == after and previous == {**current, "regional_index.py": before}
 
 
 def index_objects(client, release, degrees):
@@ -81,7 +91,7 @@ def copy_index(client, previous, release, item):
 
 
 def inherited_degrees(active, manifest, bins, added, compiler):
-    if active.get("resolutionBasis") != manifest.get("resolutionBasis") or not compiler_matches(compiler):
+    if active.get("resolutionBasis") != manifest.get("resolutionBasis") or not compiler_matches(compiler, current_compiler()):
         return set()
     return {degree for degree, records in bins.items() if not any(layer["id"] in added for layer, _, _ in records)}
 

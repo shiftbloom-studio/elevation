@@ -3,7 +3,6 @@ import base64
 import hashlib
 import io
 import json
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -69,8 +68,7 @@ class IncrementalIndexTests(unittest.TestCase):
         self.new = {"id": "bb", "resolution": 1}
         self.base = "mapterhorn-regional-v31"
         self.next = "mapterhorn-regional-v32"
-        self.compiler = {name: hashlib.sha256((Path(stage.__file__).parent / name).read_bytes()).hexdigest()
-                         for name in stage.COMPILER_FILES}
+        self.compiler = stage.current_compiler()
 
     def build(self, reuse, bad_target=False):
         client = Bucket()
@@ -100,6 +98,14 @@ class IncrementalIndexTests(unittest.TestCase):
         self.assertEqual(full.items, fast.items)
         self.assertEqual(set(fast.copies), {self.next + "/index/" + k for k in ("40/0.json", "40/0/0/0.json", "41/0.json")})
         self.assertFalse(full.copies)
+
+    def test_only_the_reviewed_validation_change_can_reuse_a_different_module(self):
+        before = {**self.compiler, "regional_index.py": "37b099f39f981dab984c9808b84fd98ee2e1277f64a59fad4934993691d6768c"}
+        after = {**before, "regional_index.py": "56c232ca414703225a94be30107ad66ea680437218a191caa53687095d4fdba6"}
+        self.assertTrue(stage.compiler_matches(before, after))
+        for name in stage.COMPILER_FILES:
+            self.assertFalse(stage.compiler_matches(before, {**after, name: "unreviewed"}))
+        self.assertFalse(stage.compiler_matches(after, before))
 
     def test_preexisting_conflict_cannot_be_overwritten(self):
         with self.assertRaisesRegex(ReleaseError, "Unexpected existing index"):
