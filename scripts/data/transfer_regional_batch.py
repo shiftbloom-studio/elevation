@@ -199,19 +199,54 @@ def listed_parts(client, archive, upload_id, part_bytes):
 GROUP = 4
 
 
-def checkpoint_numbers(client, root, count):
-    pages = client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=root)
-    numbers = []
+def checkpoint_root(client, prefix, generation, part_bytes, count, inventory):
+    # A receipt describes pinned source bytes. An upload identifier is only a
+    # handle for the current S3 request. Discover earlier handles for this pin.
+    prefix += "/"
+    pattern = re.compile(rf"([0-9a-f]{{64}})/{part_bytes}/(.+)")
+    pages = client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
+    receipts = {}
     for page in pages:
         for item in page.get("Contents", []):
-            match = re.fullmatch(r"(\d{5})\.json", item["Key"][len(root):])
-            if not match:
-                raise TransferError("Unexpected multipart checkpoint name.")
-            numbers.append(int(match[1]))
-    numbers.sort()
-    if numbers != [min(count, (i + 1) * GROUP) for i in range(len(numbers))] or len(set(numbers)) != len(numbers):
-        raise TransferError("Multipart checkpoint sequence is not contiguous.")
-    return numbers
+            match = pattern.fullmatch(item["Key"][len(prefix):])
+            if match:
+                number = re.fullmatch(r"(\d{5})\.json", match[2])
+                if number is None:
+                    raise TransferError("Unexpected multipart checkpoint name.")
+                receipts.setdefault(match[1], []).append(int(number[1]))
+    first_missing = next((n for n in range(1, count + 1) if n not in inventory), count + 1)
+    selected, last = generation, 0
+    for candidate, numbers in sorted(receipts.items()):
+        numbers.sort()
+        if numbers != [min(count, i * GROUP) for i in range(1, len(numbers) + 1)] or len(set(numbers)) != len(numbers):
+            raise TransferError("Multipart checkpoint sequence is not contiguous.")
+        usable = max((n for n in numbers if n < first_missing), default=0)
+        if usable > last or (usable == last and candidate == generation):
+            selected, last = candidate, usable
+    return f"{prefix}{selected}/{part_bytes}/", last
+
+
+def verified_receipts(client, archive, root, through_part, inventory, workers):
+    def read(first):
+        end = min(through_part, first + GROUP - 1)
+        data = stored_bytes(client, f"{root}{end:05d}.json")
+        if data is None:
+            raise TransferError("Missing multipart checkpoint.")
+        return data
+
+    starts = range(1, through_part + 1, GROUP)
+    previous = None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for first, data in zip(starts, pool.map(read, starts)):
+            row = json.loads(data)
+            end = min(through_part, first + GROUP - 1)
+            if row["parent"] != previous or len(row["parts"]) != end - first + 1:
+                raise TransferError("Multipart checkpoint chain verification failed.")
+            for number, etag in enumerate(row["parts"], first):
+                if inventory.get(number) != etag:
+                    raise TransferError(f"{archive.name}: R2 part {number} changed before completion.")
+            previous = hashlib.sha256(data).hexdigest()
+            yield row, previous
 
 
 def read_part(client, archive, upload_id, number, part_bytes, previous_etag):
@@ -258,23 +293,12 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
     parts = []
     composite = md5()
     index.rows = []
-    previous = None
-    for first in range(1, count + 1, GROUP):
-        last = min(count, first + GROUP - 1)
-        data = stored_bytes(client, f"{root}{last:05d}.json")
-        if data is None:
-            raise TransferError("Missing completion checkpoint.")
-        row = json.loads(data)
-        if row["parent"] != previous or len(row["parts"]) != last - first + 1:
-            raise TransferError("Multipart checkpoint chain verification failed.")
-        previous = hashlib.sha256(data).hexdigest()
+    for row, _ in verified_receipts(client, archive, root, count, inventory, workers):
         index.rows.extend(row["rows"])
-        for number, etag in enumerate(row["parts"], first):
-            if inventory.pop(number, None) != etag:
-                raise TransferError(f"{archive.name}: R2 part {number} changed before completion.")
-            parts.append({"PartNumber": number, "ETag": etag})
+        for etag in row["parts"]:
+            parts.append({"PartNumber": len(parts) + 1, "ETag": etag})
             composite.update(bytes.fromhex(etag.strip('"')))
-    if inventory or len({row[0] for row in index.rows}) != len(index.rows):
+    if len(inventory) != count or len({row[0] for row in index.rows}) != len(index.rows):
         raise TransferError("Unexpected extra multipart part or duplicate TIFF in final archive.")
     data = index.finish()
     expected = f'"{composite.hexdigest()}-{count}"'
@@ -294,8 +318,9 @@ def verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, co
     print(f"{archive.name}: verified all {archive.size} bytes, MD5 {checksum}, SHA-256 {sha256}, and {len(index.rows)} TIFFs.")
 
 
-def run_batch(client, archive, part_bytes, groups, workers, initialize=False, *, minimum_start_group=0):
+def run_batch(client, archive, part_bytes, groups, workers, initialize=False, *, minimum_start_group=0, through_group=None):
     if (archive.size % TAR_BLOCK or part_bytes <= 0 or part_bytes % TAR_BLOCK or groups < 1 or minimum_start_group < 0
+            or through_group is not None and (through_group < 1 or through_group < minimum_start_group)
             or not 1 <= workers <= 16
             or not 1 <= math.ceil(archive.size / part_bytes) <= 10_000):
         raise TransferError("Invalid archive or multipart batch layout.")
@@ -307,26 +332,24 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False, *,
     library = checked_crypto()
     upload_id = multipart(client, archive, initialize, f"{prefix}/initialization")
     generation = hashlib.sha256(upload_id.encode("utf-8")).hexdigest()
-    root = f"{prefix}/{generation}/{part_bytes}/"
     count = math.ceil(archive.size / part_bytes)
     inventory = listed_parts(client, archive, upload_id, part_bytes)
-    numbers = checkpoint_numbers(client, root, count)
-    last = numbers[-1] if numbers else 0
+    root, last = checkpoint_root(client, prefix, generation, part_bytes, count, inventory)
     expected_part = min(count, minimum_start_group * GROUP)
     if last < expected_part:
         raise TransferError(f"{archive.name}: R2 is at part {last}, behind the required starting part {expected_part}.")
+    state, previous = {}, None
+    # Verify the full saved prefix against this upload, retaining only its last hash and TAR state.
+    for state, previous in verified_receipts(client, archive, root, last, inventory, workers):
+        pass
     print(f"{archive.name}: resuming at verified part {last}/{count}.", flush=True)
-    data = stored_bytes(client, f"{root}{last:05d}.json") if last else None
-    if last and data is None:
-        raise TransferError("Missing multipart checkpoint.")
-    previous = hashlib.sha256(data).hexdigest() if data else None
-    state = json.loads(data) if data else {}
     position = min(archive.size, last * part_bytes)
     index = restore_tar(archive, state.get("tar"))
     if index.position != position:
         raise TransferError("TAR checkpoint offset differs from the multipart position.")
     streams = [StreamHash(library, name, position, state.get(name)) for name in ("MD5", "SHA256")]
-    stop = min(count, last + groups * GROUP)
+    target = min(count, through_group * GROUP) if through_group is not None else count
+    stop = max(last, min(target, last + groups * GROUP))
     def transfer(number):
         return read_part(client, archive, upload_id, number, part_bytes, inventory.get(number))
 
@@ -356,6 +379,8 @@ def run_batch(client, archive, part_bytes, groups, workers, initialize=False, *,
     if stop == count:
         verify_and_complete(client, archive, upload_id, part_bytes, root, prefix, count, streams, index, workers)
         return True
+    if through_group is not None and stop < target:
+        raise TransferError(f"{archive.name}: saved part {stop}/{count}, short of the required absolute part {target}.")
     return False
 
 
@@ -366,6 +391,7 @@ def main():
     parser.add_argument("--groups", type=int, default=16, help="Four multipart parts per group.")
     parser.add_argument("--minimum-start-group", type=int, default=0,
                         help="Require a durable R2 checkpoint covering this many four-part groups before reading.")
+    parser.add_argument("--through-group", type=int, help="Require this absolute checkpoint and skip already covered groups.")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--initialize", action="store_true", help="Create a new upload only when no live upload exists.")
     parser.add_argument("--require-complete", action="store_true", help="Require a verified archive and TIFF index after the batch.")
@@ -381,7 +407,7 @@ def main():
                 raise TransferError(f"{archive.name}: no matching mirror is pinned.")
             archive = replace(archive, mirror_first=True)
         complete = run_batch(r2_client(Session()), archive, args.part_mib * MIB, args.groups, args.workers, args.initialize,
-                             minimum_start_group=args.minimum_start_group)
+                             minimum_start_group=args.minimum_start_group, through_group=args.through_group)
         if args.require_complete and not complete:
             raise TransferError(f"{archive.name}: further batches are required for completion.")
         print(f"{archive.name}: {'complete' if complete else 'more batches required'}.", flush=True)
