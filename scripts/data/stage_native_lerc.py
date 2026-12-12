@@ -241,7 +241,7 @@ def receipt_records(client, key, source, archive_info, ordinals):
     return receipt
 
 
-def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None, trial=None):
+def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None):
     """Stage the deterministic [first, stop) subset of a canonical native shard."""
     ordinals = shard_ordinals(entry, shard, shards)
     group_count = native_group_count(entry, shard, shards)
@@ -274,11 +274,9 @@ def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None, tria
                 if rows is None:
                     rows = verified_native_rows(client, archive, archive_info["etag"])
                 projections, rasters = {}, []
-                def read_header(ordinal):
-                    return native_header(client, archive, archive_info, entry, ordinal, rows[ordinal])
-
-                result = executor.map(read_header, group) if trial is None else trial.read_group(executor, read_header, group)
-                for definitions, record in result:
+                for definitions, record in executor.map(
+                    lambda ordinal: native_header(client, archive, archive_info, entry, ordinal, rows[ordinal]), group,
+                ):
                     add_projections(projections, definitions)
                     if record is not None:
                         rasters.append(record)
@@ -344,7 +342,6 @@ def index_native_source(client, entry, *, recheck=False):
     count, header_bytes = len(expected), sum(expected.values())
     if not count:
         raise ReleaseError(f"{source} has no eligible native LERC cells.")
-    print(f"Verified {shards} canonical native receipts for {source}; checking {count:,} R2 locators.", flush=True)
     root = f"{release}/rasters/{source}/"
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=root):
         for obj in page.get("Contents", []):
@@ -353,17 +350,11 @@ def index_native_source(client, entry, *, recheck=False):
                 raise ReleaseError(f"Unexpected native TIFF header at {obj['Key']}.")
     if expected:
         raise ReleaseError(f"R2 is missing {len(expected):,} native TIFF headers for {source}.")
-    print(f"Verified {count:,} R2 locators for {source}; publishing {len(bins):,} native degree bins.", flush=True)
-
-    def publish_bin(item):
-        (south, west), records = item
+    bin_keys = []
+    for (south, west), records in sorted(bins.items()):
         key = f"{release}/bins/{south}/{west}.json"
         publish_json(client, key, {"rasters": sorted(records, key=lambda record: record[1])})
-        return [south, west, key]
-
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        # map preserves degree order. A failed immutable write prevents descriptor publication.
-        bin_keys = list(executor.map(publish_bin, sorted(bins.items())))
+        bin_keys.append([south, west, key])
     layer = {
         "id": source, "name": entry["name"], "region": entry["region"], "producer": entry["producer"],
         "attribution": source_attribution(entry),
