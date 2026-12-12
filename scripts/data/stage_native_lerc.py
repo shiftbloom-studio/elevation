@@ -15,7 +15,7 @@ from import_regional import MEMBER_STRIDE, add_projections, degree_bins, publish
 from packed_raster import put_immutable
 from r2_release import ReleaseError
 from regional_grid import raster_layout, usgs_survey_year, window_envelope
-from regional_sources import native_raster_release, shard_count
+from regional_sources import native_raster_release, shard_count, source_attribution
 from transfer_glo30_archive import BUCKET, read_existing_part, regional_archive, verify_index, verify_metadata
 
 
@@ -357,7 +357,7 @@ def index_native_source(client, entry, *, recheck=False):
         bin_keys.append([south, west, key])
     layer = {
         "id": source, "name": entry["name"], "region": entry["region"], "producer": entry["producer"],
-        "attribution": f"{entry['producer']}, {entry['license']}, via Mapterhorn. {entry['licenseUrl']}",
+        "attribution": source_attribution(entry),
         "verticalDatum": entry.get("verticalDatum", "source-defined"), "rasterRelease": release,
         "resolution": min(resolutions), "resolutions": sorted(resolutions), "nativeArchive": archive_info,
     }

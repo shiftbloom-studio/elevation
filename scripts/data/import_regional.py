@@ -22,7 +22,7 @@ from projected_import import archive_rows, sheet_metadata
 from r2_release import ReleaseError
 from regional_grid import raster_layout, usgs_survey_year, window_envelope
 from regional_index import publish_region, verify_region
-from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count
+from regional_sources import load_regional_sources, raster_release, selected_sources, shard_count, source_attribution
 from rwanda_reference import rwanda_reference, rwanda_window_mask, validate_rwanda_alignment
 from transfer_glo30_archive import BUCKET, TransferError, regional_archive
 
@@ -238,7 +238,7 @@ def index_source(client, entry):
         bin_keys.append([south, west, key])
     layer = {
         "id": source, "name": entry["name"], "region": entry["region"], "producer": entry["producer"],
-        "attribution": f"{entry['producer']}, {entry['license']}, via Mapterhorn. {entry['licenseUrl']}",
+        "attribution": source_attribution(entry),
         "verticalDatum": entry.get("verticalDatum", "source-defined"), "rasterRelease": release,
         "resolution": min(resolutions), "resolutions": sorted(resolutions),
     }
