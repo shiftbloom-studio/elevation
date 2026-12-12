@@ -7,6 +7,7 @@ import hashlib
 import math
 import re
 import struct
+import time
 
 from rasterio.enums import MaskFlags
 from rasterio.io import MemoryFile
@@ -307,13 +308,22 @@ def stage_native_shard(client, entry, shard, shards, *, first=0, stop=None, tria
     }
     if not set(checkpoints).issubset(present):
         return
-    projections, rasters = {}, []
-    for index, checkpoint_key in enumerate(checkpoints):
+    def read_checkpoint(index):
+        checkpoint_key = checkpoints[index]
         receipt = receipt_records(client, checkpoint_key, source, archive_info, group_ordinals(index))
         if receipt is None:
             raise ReleaseError(f"Missing native TIFF checkpoint at {checkpoint_key}.")
-        add_projections(projections, receipt["projections"])
-        rasters.extend(receipt["rasters"])
+        return receipt
+
+    started = time.monotonic()
+    projections, rasters = {}, []
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        # Keep the canonical ordinal and projection order, regardless of R2 response order.
+        for receipt in executor.map(read_checkpoint, range(group_count)):
+            add_projections(projections, receipt["projections"])
+            rasters.extend(receipt["rasters"])
+    print(f"Verified {group_count} checkpoint receipts for {source} native shard {shard + 1}/{shards} "
+          f"in {time.monotonic() - started:.3f}s.", flush=True)
     publish_json(client, key, {
         "source": source, "nativeArchive": archive_info, "tiffCount": len(ordinals),
         "projections": projections, "rasters": rasters,
