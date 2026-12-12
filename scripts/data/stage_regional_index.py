@@ -83,7 +83,8 @@ def copy_index(client, previous, release, item):
         except ClientError as error:
             status = error.response["ResponseMetadata"]["HTTPStatusCode"]
             code = error.response.get("Error", {}).get("Code")
-            throttled = code in {"ServiceUnavailable", "SlowDown", "Throttling", "ThrottlingException"} or status == 429
+            throttled = status == 429 or (status in (200, 500, 502, 503, 504)
+                                          and code in {"ServiceUnavailable", "SlowDown", "Throttling", "ThrottlingException"})
             if status not in (409, 412) and not throttled:
                 raise
             # A request can have committed before the service returned a failure.

@@ -175,10 +175,13 @@ class IncrementalIndexTests(unittest.TestCase):
             with self.assertRaises(ClientError):
                 stage.copy_index(client, self.base, self.next, signature)
             self.assertEqual(pause.call_count, 2)
-        with patch.object(stage, "sleep") as pause, patch.object(client, "copy_object", side_effect=fail(403)):
-            with self.assertRaises(ClientError):
-                stage.copy_index(client, self.base, self.next, signature)
-            pause.assert_not_called()
+        refused = ClientError({"Error": {"Code": "ServiceUnavailable"},
+                               "ResponseMetadata": {"HTTPStatusCode": 403}}, "CopyObject")
+        for permanent in (fail(403), refused):
+            with patch.object(stage, "sleep") as pause, patch.object(client, "copy_object", side_effect=permanent):
+                with self.assertRaises(ClientError):
+                    stage.copy_index(client, self.base, self.next, signature)
+                pause.assert_not_called()
 
     def test_both_r2_conditions_are_present_on_the_signed_wire_request(self):
         client = Session().create_client("s3", region_name="auto", endpoint_url="https://unused.invalid",
