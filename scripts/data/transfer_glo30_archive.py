@@ -30,6 +30,7 @@ class Archive:
     mirror_etag: str | None = None
     use_mirror: bool = True
     sha256: str | None = None
+    mirror_first: bool = False
 
     @property
     def key(self):
@@ -44,10 +45,11 @@ class Archive:
         primary = ((f"https://download.mapterhorn.com/sources/{self.name}.tar", self.etag),)
         if not self.use_mirror:
             return primary
-        return primary + (
+        mirror = (
             (f"https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/mapterhorn/mapterhorn/sources/{self.name}.tar",
              self.mirror_etag or self.etag),
         )
+        return mirror + primary if self.mirror_first else primary + mirror
 
     @property
     def md5_metadata(self):
@@ -249,6 +251,19 @@ def md5(data=b""):
     return hashlib.md5(data, usedforsecurity=False)
 
 
+def read_timed_range(response, length, seconds):
+    deadline = time.monotonic() + seconds
+    data = bytearray()
+    while len(data) <= length:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Archive range stalled before its pinned mirror retry.")
+        chunk = response.read1(min(MIB, length + 1 - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
 def source_range(archive, start, end):
     length = end - start + 1
     last_error = None
@@ -262,7 +277,12 @@ def source_range(archive, start, end):
                         or response.headers.get("Content-Range") != f"bytes {start}-{end}/{archive.size}"
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise TransferError("incorrect range response or snapshot validator")
-                body = response.read(length + 1)
+                # A trickling HTTP body can outlive a runner despite a socket timeout.
+                # Give a pinned alternate origin a turn before the final slow-link retries.
+                if len(archive.urls) > 1 and attempt < 4:
+                    body = read_timed_range(response, length, max(30, length / (2 * MIB)))
+                else:
+                    body = response.read(length + 1)
                 if len(body) != length:
                     raise TransferError("incorrect range length")
                 return body
