@@ -10,7 +10,8 @@ import struct
 from rasterio.enums import MaskFlags
 from rasterio.io import MemoryFile
 
-from import_regional import MEMBER_STRIDE, add_projections, degree_bins, publish_json, read_json
+from import_regional import MAX_PACKED_BYTES, MEMBER_STRIDE, add_projections, degree_bins, publish_json, read_json
+from native_packed_members import packed_members_for, pack_reviewed_member
 from packed_raster import put_immutable
 from r2_release import ReleaseError
 from regional_grid import raster_layout, usgs_survey_year, window_envelope
@@ -35,7 +36,7 @@ TIFF_TYPE_BYTES = {
 UNSIGNED_TIFF_TYPES = {3: "H", 4: "I", 16: "Q"}
 ARCHIVE_NAME = re.compile(r"files/[^/]+\.tiff?", re.IGNORECASE)
 ARCHIVE_ETAG = re.compile(r'"[a-f0-9]{32}(?:-\d+)?"')
-HEADER_NAME = re.compile(r"(0|[1-9]\d*)\.g30l")
+RASTER_NAME = re.compile(r"(0|[1-9]\d*)\.(g30l|g30)")
 
 
 def verified_native_archive(client, entry):
@@ -152,6 +153,9 @@ def native_tiff_metadata(client, archive, etag, row):
 
 
 def native_header(client, archive, archive_info, entry, ordinal, row):
+    reviewed = packed_members_for(archive.name, archive_info).get(ordinal)
+    if reviewed is not None:
+        return pack_reviewed_member(client, archive, archive_info, entry, ordinal, row, reviewed)
     name, member_offset, member_size = row
     try:
         data, dimensions, locators = native_tiff_metadata(client, archive, archive_info["etag"], row)
@@ -223,18 +227,25 @@ def receipt_records(client, key, source, archive_info, ordinals):
     ):
         raise ReleaseError(f"Invalid native TIFF receipt at {key}.")
     seen = set()
+    reviewed = packed_members_for(source, archive_info)
     for item in receipt["rasters"]:
-        if not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], list) or len(item[0]) not in (14, 15):
+        if not isinstance(item, list) or len(item) not in (2, 3) or not isinstance(item[0], list) or len(item[0]) not in (14, 15):
             raise ReleaseError(f"Invalid native raster record at {key}.")
-        record, size = item
+        record, size = item[:2]
         member = record[1]
+        packed = len(item) == 3
         if (
             record[0] != source or type(member) is not int or member % MEMBER_STRIDE != 0
             or member // MEMBER_STRIDE not in ordinals or member in seen or type(size) is not int
-            or not NATIVE_HEADER.size < size <= MAX_NATIVE_HEADER_BYTES
+            or packed != (member // MEMBER_STRIDE in reviewed)
+            or (packed and (item[2] != "g30" or record[6:8] != [10012, 10012] or record[9:11] != [1, 0]
+                            or record[13:15] != [1, 2021]))
+            or not NATIVE_HEADER.size < size <= (MAX_PACKED_BYTES if packed else MAX_NATIVE_HEADER_BYTES)
         ):
             raise ReleaseError(f"Invalid native raster receipt at {key}.")
         seen.add(member)
+    if any(ordinal in ordinals and ordinal * MEMBER_STRIDE not in seen for ordinal in reviewed):
+        raise ReleaseError(f"Missing reviewed packed raster in receipt at {key}.")
     return receipt
 
 
@@ -330,20 +341,22 @@ def index_native_source(client, entry):
         if receipt is None:
             raise ReleaseError(f"Incomplete native raster receipt at {key}.")
         add_projections(projections, receipt["projections"])
-        for record, size in receipt["rasters"]:
-            expected[record[1]] = size
+        for item in receipt["rasters"]:
+            record, size = item[:2]
+            expected[record[1]] = (size, "g30" if len(item) == 3 else "g30l")
             resolutions.add(record[13])
             for degree in degree_bins(record[2:6]):
                 bins[degree].append(record)
-    count, header_bytes = len(expected), sum(expected.values())
+    packed_members = sorted(member for member, (_, suffix) in expected.items() if suffix == "g30")
+    count, stored_bytes = len(expected), sum(size for size, _ in expected.values())
     if not count:
         raise ReleaseError(f"{source} has no eligible native LERC cells.")
     print(f"Verified {shards} canonical native receipts for {source}; checking {count:,} R2 locators.", flush=True)
     root = f"{release}/rasters/{source}/"
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=root):
         for obj in page.get("Contents", []):
-            match = HEADER_NAME.fullmatch(obj["Key"].removeprefix(root))
-            if match is None or expected.pop(int(match[1]), None) != obj["Size"]:
+            match = RASTER_NAME.fullmatch(obj["Key"].removeprefix(root))
+            if match is None or expected.pop(int(match[1]), None) != (obj["Size"], match[2]):
                 raise ReleaseError(f"Unexpected native TIFF header at {obj['Key']}.")
     if expected:
         raise ReleaseError(f"R2 is missing {len(expected):,} native TIFF headers for {source}.")
@@ -364,8 +377,10 @@ def index_native_source(client, entry):
         "verticalDatum": entry.get("verticalDatum", "source-defined"), "rasterRelease": release,
         "resolution": min(resolutions), "resolutions": sorted(resolutions), "nativeArchive": archive_info,
     }
+    if packed_members:
+        layer["packedMembers"] = packed_members
     publish_json(client, descriptor_key, {
         "schema": 1, "layer": layer, "projections": projections, "binKeys": bin_keys,
-        "tileCount": count, "packedBytes": header_bytes,
+        "tileCount": count, "packedBytes": stored_bytes,
     })
-    print(f"Verified native source {source}: {count:,} sheets and {header_bytes:,} locator bytes.", flush=True)
+    print(f"Verified native source {source}: {count:,} sheets and {stored_bytes:,} stored bytes.", flush=True)
