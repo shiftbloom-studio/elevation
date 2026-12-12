@@ -1,1 +1,1 @@
-{"action": "native-stage", "source": "frrgealti1metro", "snapshot": "ceabdb4a4305454446904c399f0941a2", "first": 72, "stop": 90, "threads": 32, "pilot": true}
+{"action": "native-stage", "source": "frrgealti1metro", "snapshot": "ceabdb4a4305454446904c399f0941a2", "first": 90, "stop": 126, "trial": "32-vs-64"}
