@@ -34,6 +34,17 @@ try {
   execFileSync('python3', ['-m', 'venv', directory], { stdio: 'inherit', env: base });
   execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', '-r',
     'scripts/data/requirements.txt'], { stdio: 'inherit', env: base });
+  if (job.action === 'archive' && job.source === 'us1ha') {
+    try {
+      const start = job.startGroup * 4 * 128 * 1024 ** 2;
+      const preferred = execFileSync(python, ['scripts/data/measure_archive_origins.py', job.source, String(start)],
+        { env: base, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 45_000 }).trim();
+      if (preferred === 'mirror') command.push('--mirror-first');
+      console.log(`Starting the pinned archive transfer with ${preferred}.`);
+    } catch {
+      console.log('Origin comparison incomplete. Using the primary-first transfer.');
+    }
+  }
   execFileSync(python, ['-u', ...command], {
     stdio: 'inherit', env: { ...base, CF_ACCOUNT_ID: config.account_id,
       R2_BUCKET_EDIT_API_KEY: process.env.R2_BUCKET_EDIT_API_KEY ?? process.env.CLOUDFLARE_API_TOKEN },
