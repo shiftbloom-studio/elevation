@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 import sys
 
+from contextlib import nullcontext
+
 from botocore.session import Session
 
+from native_staging_benchmark import CALIBRATED_SOURCES, TRIALS, NativeStagingBenchmark
 from packed_raster import r2_client
 from r2_release import ReleaseError
 from regional_sources import load_regional_sources, selected_sources, shard_count
@@ -36,20 +39,32 @@ def run_job(job):
     entry = entries[source]
     index = job["action"] == "native-index"
     keys = {"action", "source", "snapshot"} if index else {"action", "source", "snapshot", "first", "stop"}
+    trial = not index and source in CALIBRATED_SOURCES and job.get("trial") in TRIALS
+    tuned = (not index and source in CALIBRATED_SOURCES and "trial" not in job
+             and type(job.get("threads")) is int and job["threads"] in (16, 32, 64))
+    if trial:
+        keys.add("trial")
+    elif tuned:
+        keys.add("threads")
+        if job.get("pilot") is True and job["threads"] in (16, 32):
+            keys.add("pilot")
     if set(job) != keys or job["snapshot"] != entry["md5"]:
         raise ValueError("Native job must identify the exact approved archive snapshot.")
     if not index and job["action"] != "native-stage":
         raise ValueError("Unknown native staging operation.")
     # Validate the task before opening an authenticated connection.
     intervals = [] if index else native_intervals(entry, job["first"], job["stop"])
-    client = r2_client(Session())
+    connections = TRIALS[job["trial"]][1] if trial else job.get("threads", 8)
+    client = r2_client(Session(), connections=connections)
     if index:
         # Re-read all shard receipts and compare every R2 locator name and size.
         # Immutable writes also verify any preexisting bins and source descriptor.
         index_native_source(client, entry, recheck=True)
     else:
-        for shard, start, end in intervals:
-            stage_native_shard(client, entry, shard, shard_count(entry), first=start, stop=end)
+        experiment = NativeStagingBenchmark(client, job) if trial or tuned else nullcontext(None)
+        with experiment as observer:
+            for shard, start, end in intervals:
+                stage_native_shard(client, entry, shard, shard_count(entry), first=start, stop=end, trial=observer)
 
 
 if __name__ == "__main__":
