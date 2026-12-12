@@ -107,12 +107,6 @@ def load_descriptors(client, entries, ground_resolution=True, *, native_sources=
             or ("nativeArchive" in layer) != native
         ):
             raise ReleaseError(f"Invalid completed regional source descriptor for {source}.")
-        if "packedMembers" in layer:
-            members = layer["packedMembers"]
-            if (not native or not isinstance(members, list) or not 1 <= len(members) <= entry["tiffCount"]
-                    or any(type(member) is not int or not 0 <= member < 2**53 for member in members)
-                    or members != sorted(set(members))):
-                raise ReleaseError(f"Invalid mixed-format packed member inventory for {source}.")
         if native:
             verify_native_archive(client, entry, layer["nativeArchive"])
         return source, prefix, descriptor
