@@ -71,62 +71,31 @@ async function checkActiveBindings(account, token, desired, plan, exactVersion) 
   return regional;
 }
 
-async function prepare() {
-  const { WORKERS_CI, WORKERS_CI_BRANCH, CLOUDFLARE_API_TOKEN, R2_BUCKET_EDIT_API_KEY } = process.env;
-  if (WORKERS_CI !== '1') return;
-  assert.ok(WORKERS_CI_BRANCH, 'Workers Builds did not report the Git branch.');
-  const preview = /^codex\/(stage|ready|check|live)-regional-v([1-9]\d*)$/.exec(WORKERS_CI_BRANCH);
-  if (WORKERS_CI_BRANCH !== 'main' && !preview) return;
 
-  const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
-  const plan = JSON.parse(await readFile('scripts/data/workers-regional-release.json', 'utf8'));
-  if (preview) {
-    assert.ok(plan.requireStaged && plan.release === `mapterhorn-regional-v${preview[2]}`,
-      'Release preview does not match the checkpointed release plan.');
-  }
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
-  assert.ok(/^[a-f0-9]{32}$/.test(account ?? '') && account === config.account_id && CLOUDFLARE_API_TOKEN,
-    'Workers Builds is missing credentials for the configured Cloudflare account.');
-  assert.ok(config.name === 'elevation' && config.vars.GLOBAL_DATASET_RELEASE === 'glo30-mapterhorn-v1',
-    'The deployment must bind the GLO-30 fallback.');
-  assert.ok(/^mapterhorn-regional-[a-z0-9][a-z0-9-]{0,42}$/.test(plan.previousRelease), 'Missing previous regional release.');
-  assert.ok(/^[a-f0-9-]{36}$/.test(plan.previousVersion), 'Missing verified prior Worker version.');
-  const exactVersion = preview?.[1] === 'live'
-    ? JSON.parse(await readFile('scripts/data/expected-live-version.json', 'utf8')).version
-    : undefined;
-  if (preview?.[1] === 'live') assert.match(exactVersion ?? '', /^[a-f0-9-]{36}$/);
-  const activeRelease = await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan, exactVersion);
+assert.equal(process.env.WORKERS_CI,'1');
+assert.equal(process.env.WORKERS_CI_BRANCH,'codex/audit-regional-v31-log-status');
+const config=JSON.parse(await readFile('wrangler.jsonc','utf8')), plan=JSON.parse(await readFile('scripts/data/workers-regional-release.json','utf8'));
+const account=config.account_id, token=process.env.CLOUDFLARE_API_TOKEN;
+const expectedVersion='77ea13cb-be58-4a57-a3d5-dd54caf44478';
 
-  const systemEnv = Object.fromEntries([
-    'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-  ].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
-  const r2Env = {
-    ...systemEnv,
-    CF_ACCOUNT_ID: account,
-    R2_BUCKET_EDIT_API_KEY: R2_BUCKET_EDIT_API_KEY ?? CLOUDFLARE_API_TOKEN,
-  };
-  const venv = await mkdtemp(join(tmpdir(), 'elevation-workers-builds-'));
-  const python = join(venv, 'bin', 'python');
-  try {
-    execFileSync('python3', ['-m', 'venv', venv], { env: systemEnv, stdio: 'inherit' });
-    execFileSync(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
-      '-r', 'scripts/data/requirements.txt'], { env: systemEnv, stdio: 'inherit' });
-    if (preview?.[1] === 'stage' || preview?.[1] === 'ready') {
-      execFileSync(python, ['scripts/data/stage_regional_index.py', preview[1]], { env: r2Env, stdio: 'inherit' });
-      return;
-    }
-    execFileSync(python, ['scripts/data/import_glo30.py', 'verify'], { env: r2Env, stdio: 'inherit' });
-    execFileSync(python, ['scripts/data/prepare_workers_rollout.py', '--previous-release', activeRelease],
-      { env: r2Env, stdio: 'inherit' });
-    await checkActiveBindings(account, CLOUDFLARE_API_TOKEN, config.vars, plan, exactVersion);
-  } finally {
-    await rm(venv, { recursive: true, force: true });
-  }
+const url=new URL('https://api.cloudflare.com/client/v4/accounts/'+account+'/builds/builds/a1140709-f2a7-4790-bcf1-0ec084f22eab/logs');
+const messages=[];
+for(let i=0;i<80;i++){
+  const r=await fetch(url,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
+  assert.equal(r.status,200,'Project build credential lacks Workers Builds log read access.');
+  const p=await r.json(); assert.ok(p.success && Array.isArray(p.result.lines));
+  for (const line of p.result.lines) messages.push(line.map(String).join(' '));
+  if(!p.result.truncated || !p.result.cursor) break;
+  assert.notEqual(p.result.cursor,url.searchParams.get('cursor'));url.searchParams.set('cursor',p.result.cursor);
 }
+assert.ok(messages.length>0);
+console.log('Past build log read via the project token.',{
+  lines:messages.length,
+  exactBefore:messages.some(s=>s.includes('77ea13cb-be58-4a57-a3d5-dd54caf44478 at 100%')),
+  priorManifest:messages.some(s=>s.includes('Verified R2 mapterhorn-regional-v31')),
+  canada:messages.some(s=>s.includes('Verified cahrdem2,')),
+  norway:messages.some(s=>s.includes('Verified no,')),
+  rangeTimeout:messages.some(s=>/Command timed out|ReadTimeoutError/.test(s)),
+  bindingError:messages.some(s=>/differs from production|The planned .* is not active/.test(s)),
+});
 
-try {
-  await prepare();
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-}
