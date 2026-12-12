@@ -46,11 +46,29 @@ def investigate(client, entry):
 
 if __name__ == "__main__":
     client = r2_client(Session())
-    entries = load_regional_sources()
-    try:
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            for row in pool.map(lambda source: investigate(client,entries[source]), SOURCES):
-                print("CHECKPOINT_AUDIT",json.dumps(row,sort_keys=True),flush=True)
-    except Exception as error:
-        print("Read-only R2 audit failed:",type(error).__name__,flush=True)
-        raise SystemExit(1)
+    catalog = load_regional_sources()
+    from transfer_regional_batch import listed_parts, stored_bytes
+    from transfer_glo30_archive import regional_archive
+    def verify(source):
+        entry=catalog[source]
+        row=investigate(client,entry)
+        archive=regional_archive(entry)
+        uploads=[u for page in client.get_paginator("list_multipart_uploads").paginate(Bucket=BUCKET,Prefix=archive.key)
+                 for u in page.get("Uploads",[]) if u["Key"]==archive.key]
+        assert len(uploads)==1
+        part=134217728
+        generation=max((g for g in row["generations"] if g["partBytes"]==part and g["contiguous"]),key=lambda g:g["highestPart"])
+        inventory=listed_parts(client,archive,uploads[0]["UploadId"],part)
+        key=f"transfer-regional-v1/{source}/{entry['md5']}/{generation['generation']}/{part}/"
+        previous=None
+        high=generation["highestPart"]
+        assert high>=52
+        numbers=range(4,high+1,4)
+        with ThreadPoolExecutor(5) as pool:
+            for n,data in zip(numbers,pool.map(lambda n:stored_bytes(client,key+f"{n:05d}.json"),numbers)):
+                c=json.loads(data)
+                assert previous==c["parent"] and len(c["parts"])==4 and c["tar"]["position"]==n*part
+                assert all(inventory[k]==etag for k,etag in enumerate(c["parts"],n-3))
+                previous=hashlib.sha256(data).hexdigest()
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(verify,SOURCES))
