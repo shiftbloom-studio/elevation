@@ -141,6 +141,45 @@ class IncrementalIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError, "Conflicting"):
             stage.copy_index(bucket, self.base, self.next, signature)
 
+    def test_throttled_conditional_copy_resumes_without_overwriting_or_retrying_permanent_errors(self):
+        client = Bucket()
+        data = b"immutable index bytes"
+        source = self.base + "/index/1/1.json"
+        destination = self.next + "/index/1/1.json"
+        client.items[source] = data
+        signature = ("1/1.json", (etag(data), len(data)))
+        real_copy = client.copy_object
+        # Some S3-compatible CopyObject errors are embedded in an HTTP 200 response.
+        throttle = ClientError({"Error": {"Code": "ServiceUnavailable"},
+                                "ResponseMetadata": {"HTTPStatusCode": 200}}, "CopyObject")
+        args_seen = []
+        def delayed_copy(**kwargs):
+            args_seen.append(kwargs)
+            if len(args_seen) == 1:
+                raise throttle
+            return real_copy(**kwargs)
+        with patch.object(stage, "sleep") as pause, patch.object(client, "copy_object", side_effect=delayed_copy):
+            stage.copy_index(client, self.base, self.next, signature)
+            pause.assert_called_once()
+        self.assertEqual(args_seen[0], args_seen[1])
+        self.assertEqual(client.items[destination], data)
+        with patch.object(stage, "sleep") as pause, patch.object(client, "copy_object", side_effect=throttle) as copies:
+            stage.copy_index(client, self.base, self.next, signature)
+            self.assertEqual(copies.call_count, 1)
+            pause.assert_not_called()
+            client.items[destination] = b"unknown contents"
+            with self.assertRaisesRegex(ReleaseError, "Conflicting"):
+                stage.copy_index(client, self.base, self.next, signature)
+            pause.assert_not_called()
+            del client.items[destination]
+            with self.assertRaises(ClientError):
+                stage.copy_index(client, self.base, self.next, signature)
+            self.assertEqual(pause.call_count, 2)
+        with patch.object(stage, "sleep") as pause, patch.object(client, "copy_object", side_effect=fail(403)):
+            with self.assertRaises(ClientError):
+                stage.copy_index(client, self.base, self.next, signature)
+            pause.assert_not_called()
+
     def test_both_r2_conditions_are_present_on_the_signed_wire_request(self):
         client = Session().create_client("s3", region_name="auto", endpoint_url="https://unused.invalid",
                                          aws_access_key_id="unit-test", aws_secret_access_key="unit-test")

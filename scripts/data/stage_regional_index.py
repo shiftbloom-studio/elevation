@@ -8,7 +8,8 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from time import monotonic
+from random import uniform
+from time import monotonic, sleep
 
 from botocore.exceptions import ClientError
 from botocore.session import Session
@@ -74,20 +75,35 @@ def add_copy_condition(params, **kwargs):
 def copy_index(client, previous, release, item):
     suffix, (etag, size) = item
     key = f"{release}/index/{suffix}"
-    try:
-        response = client.copy_object(Bucket=BUCKET, Key=key,
-                                      CopySource={"Bucket": BUCKET, "Key": f"{previous}/index/{suffix}"},
-                                      CopySourceIfMatch=etag)
-    except ClientError as error:
-        if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (409, 412):
-            raise
-        # A concurrent or ambiguously completed copy is safe only when the target is exactly the expected file.
-        head = read_remote(client.head_object, key)
-        if head is None or (head.get("ETag"), head.get("ContentLength")) != (etag, size):
-            raise ReleaseError(f"Conflicting source or destination for regional index {key}.") from error
-    else:
-        if response.get("CopyObjectResult", {}).get("ETag") != etag:
-            raise ReleaseError(f"R2 copied different bytes at {key}.")
+    for attempt in range(3):
+        try:
+            response = client.copy_object(Bucket=BUCKET, Key=key,
+                                          CopySource={"Bucket": BUCKET, "Key": f"{previous}/index/{suffix}"},
+                                          CopySourceIfMatch=etag)
+        except ClientError as error:
+            status = error.response["ResponseMetadata"]["HTTPStatusCode"]
+            code = error.response.get("Error", {}).get("Code")
+            throttled = code in {"ServiceUnavailable", "SlowDown", "Throttling", "ThrottlingException"} or status == 429
+            if status not in (409, 412) and not throttled:
+                raise
+            # A request can have committed before the service returned a failure.
+            head = read_remote(client.head_object, key)
+            if head is not None:
+                if (head.get("ETag"), head.get("ContentLength")) != (etag, size):
+                    raise ReleaseError(f"Conflicting source or destination for regional index {key}.") from error
+                return
+            if not throttled:
+                raise ReleaseError(f"Conflicting source or destination for regional index {key}.") from error
+            if attempt == 2:
+                raise
+            delay = 2 ** (attempt + 1) + uniform(0, 2)
+            print(f"R2 throttled the conditional copy of {key}; retrying after {delay:.1f} seconds.", flush=True)
+            sleep(delay)
+        else:
+            if response.get("CopyObjectResult", {}).get("ETag") != etag:
+                raise ReleaseError(f"R2 copied different bytes at {key}.")
+            return
+
 
 
 def inherited_degrees(active, manifest, bins, added, compiler):
