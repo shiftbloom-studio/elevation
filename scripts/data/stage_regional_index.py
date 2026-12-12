@@ -6,14 +6,16 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import re
 from pathlib import Path
 from time import monotonic
 
+from botocore.exceptions import ClientError
 from botocore.session import Session
 
 from import_regional import publish_json, read_json
 from packed_raster import r2_client, read_remote
-from r2_release import ReleaseError
+from r2_release import MANIFEST_MAX_BYTES, ReleaseError
 from regional_index import (
     encode_json, INDEX_KEY, load_descriptors, publish_bin, put_json,
     read_json as checked_index, valid_release, verify_index_inventory, verify_region,
@@ -24,6 +26,65 @@ from transfer_glo30_archive import BUCKET
 
 DEGREES_PER_BATCH = 24
 PREVIEW_BUDGET_SECONDS = 10 * 60
+COPY_WORKERS = 24
+COMPILER_FILES = ("regional_index.py", "regional_grid.py")
+SINGLE_PART_ETAG = re.compile(r'"[0-9a-f]{32}"')
+
+
+def compiler_matches(previous):
+    directory = Path(__file__).parent
+    return previous == {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in COMPILER_FILES}
+
+
+def index_objects(client, release, degrees):
+    """List the immutable JSON objects of the selected degree bins, grouped by degree."""
+    root = f"{release}/index/"
+    objects = defaultdict(dict)
+    for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=root):
+        for item in page.get("Contents", []):
+            suffix = item["Key"][len(root):]
+            match = INDEX_KEY.fullmatch(suffix)
+            if not match:
+                raise ReleaseError(f"Unexpected regional index key at {item['Key']}.")
+            degree = int(match[1]), int(match[2])
+            if degree not in degrees:
+                continue
+            etag, size = item["ETag"], item["Size"]
+            if not SINGLE_PART_ETAG.fullmatch(etag) or not 1 <= size <= MANIFEST_MAX_BYTES or suffix in objects[degree]:
+                raise ReleaseError(f"Invalid immutable regional index object at {item['Key']}.")
+            objects[degree][suffix] = (etag, size)
+    return objects
+
+
+def add_copy_condition(params, **kwargs):
+    # R2 evaluates this header against the destination at commit time, independently of CopySourceIfMatch.
+    params["headers"]["cf-copy-destination-if-none-match"] = "*"
+
+
+def copy_index(client, previous, release, item):
+    suffix, (etag, size) = item
+    key = f"{release}/index/{suffix}"
+    try:
+        response = client.copy_object(Bucket=BUCKET, Key=key,
+                                      CopySource={"Bucket": BUCKET, "Key": f"{previous}/index/{suffix}"},
+                                      CopySourceIfMatch=etag)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (409, 412):
+            raise
+        # A concurrent or ambiguously completed copy is safe only when the target is exactly the expected file.
+        head = read_remote(client.head_object, key)
+        if head is None or (head.get("ETag"), head.get("ContentLength")) != (etag, size):
+            raise ReleaseError(f"Conflicting source or destination for regional index {key}.") from error
+    else:
+        if response.get("CopyObjectResult", {}).get("ETag") != etag:
+            raise ReleaseError(f"R2 copied different bytes at {key}.")
+
+
+def inherited_degrees(active, manifest, bins, added, compiler):
+    if active.get("resolutionBasis") != manifest.get("resolutionBasis") or not compiler_matches(compiler):
+        return set()
+    return {degree for degree, records in bins.items() if not any(layer["id"] in added for layer, _, _ in records)}
+
 
 
 def check_published_region(client, release, expected, entries, native_sources):
@@ -83,6 +144,19 @@ def assemble_index(client, task, entries):
         raise ReleaseError("Unexpected change to the checked source inventory or native archive selection.")
     bins, manifest = load_descriptors(client, {source: entries[source] for source in sources}, native_sources=native_sources)
     degrees = sorted(bins)
+    unchanged = inherited_degrees(active, manifest, bins, added, task.get("previousIndexCompiler"))
+    old_objects = index_objects(client, previous, unchanged) if unchanged else {}
+    existing = index_objects(client, release, unchanged) if unchanged else {}
+    for degree in unchanged:
+        if f"{degree[0]}/{degree[1]}.json" not in old_objects.get(degree, {}):
+            raise ReleaseError(f"Missing original regional index for unchanged degree {degree}.")
+        for suffix, signature in existing.get(degree, {}).items():
+            if old_objects[degree].get(suffix) != signature:
+                raise ReleaseError(f"Unexpected existing index at {release}/index/{suffix}.")
+    if unchanged:
+        client.meta.events.register("before-call.s3.CopyObject", add_copy_condition, unique_id="immutable-regional-copy")
+        print(f"{release}: reusing {sum(map(len, old_objects.values()))} immutable index objects for "
+              f"{len(unchanged)}/{len(degrees)} degrees.", flush=True)
     batches = [degrees[offset:offset + DEGREES_PER_BATCH] for offset in range(0, len(degrees), DEGREES_PER_BATCH)]
     identity = hashlib.sha256(encode_json({"manifest": manifest, "degrees": degrees})).hexdigest()
     prefix = f"{release}/build-index-v1/"
@@ -95,7 +169,7 @@ def assemble_index(client, task, entries):
     if not present.issubset(keys):
         raise ReleaseError("Unexpected staging checkpoint in the target release.")
     deadline = monotonic() + PREVIEW_BUDGET_SECONDS
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with ThreadPoolExecutor(max_workers=8) as executor, ThreadPoolExecutor(max_workers=COPY_WORKERS) as copies:
         for index, batch in enumerate(batches):
             key = keys[index]
             if key in present:
@@ -103,7 +177,13 @@ def assemble_index(client, task, entries):
             if monotonic() >= deadline:
                 print(f"{release}: {len(present)}/{len(batches)} index checkpoints ready.", flush=True)
                 return
-            count = sum(executor.map(lambda degree: publish_bin(client, release, degree, bins[degree]), batch))
+            retained = sum(len(old_objects.get(degree, {})) for degree in batch)
+            missing = [item for degree in batch for item in old_objects.get(degree, {}).items()
+                       if item[0] not in existing.get(degree, {})]
+            copying = copies.map(lambda item: copy_index(client, previous, release, item), missing)
+            changed = [degree for degree in batch if degree not in unchanged]
+            count = retained + sum(executor.map(lambda degree: publish_bin(client, release, degree, bins[degree]), changed))
+            list(copying)
             publish_json(client, key, {
                 "schema": 1, "identity": identity, "batch": index, "degrees": [list(degree) for degree in batch],
                 "indexCount": count,
@@ -121,6 +201,8 @@ def assemble_index(client, task, entries):
             index_count += count
     if verify_index_inventory(client, release, bins) != index_count:
         raise ReleaseError("The staged regional index count differs from the verified checkpoint inventory.")
+    if unchanged and index_objects(client, release, unchanged) != old_objects:
+        raise ReleaseError("The inherited regional indexes differ from their verified previous release.")
     verify_children(client, release, degrees)
     manifest.update(release=release, indexCount=index_count)
     put_json(client, f"{release}/manifest.json", encode_json(manifest))
@@ -134,7 +216,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("stage", "ready"))
     args = parser.parse_args()
-    client = r2_client(Session())
+    client = r2_client(Session(), connections=COPY_WORKERS)
     entries = load_regional_sources()
     if args.mode == "ready":
         check_published_region(client, plan["release"], plan["sources"].split(","), entries,
