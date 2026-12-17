@@ -20,7 +20,7 @@ A batch accepts up to 32 locations and returns results in input order. Each resu
 
 ## Run the Vienna sample
 
-Use Node.js 22.12 or newer and a Python environment that supports the pinned NumPy and Rasterio wheels. The sample reads only the needed byte ranges from Mapterhorn’s original archive and seeds the local Workers R2 emulator. It covers central Vienna on the same grid as the national release.
+Use Node.js 26 (CI runs 26; `engines` requires 22.12 or newer) and a Python environment that supports the pinned NumPy and Rasterio wheels. The sample reads only the needed byte ranges from Mapterhorn’s original archive and seeds the local Workers R2 emulator. It covers central Vienna on the same grid as the national release.
 
 ```sh
 npm ci
@@ -47,6 +47,10 @@ Run the **Deploy Elevation** GitHub Actions workflow on `main` to deploy with th
 Use `import-us` to publish the USGS 3DEP release to R2, then use `us` to activate it alongside Austria and the global raster. The `national` and `global` deployment modes preserve an active USGS release. [USGS import and release details](scripts/data/README.md#usgs-3dep-10-m-data-import)
 
 Use `import-de` to publish Mapterhorn's German state terrain models in R2, then use `de` to activate them with the current datasets. [German import and release details](scripts/data/README.md#german-dgm-data-import)
+
+Use `import-is` to publish the Iceland ÍslandsDEM release, then `is` to activate it. [Iceland import and release details](scripts/data/README.md#iceland-íslandsdem-data-import)
+
+Use `import-regional` (or `prepare-regional` and `publish-regional` for independent batches) with `regional_batch`, `regional_sources` and `regional_release` to publish additional Mapterhorn regional sources, then `regional` to activate the verified release. The `archive-*` operations transfer and verify the original archives on their own. [Regional release details](scripts/data/README.md#additional-mapterhorn-regional-releases)
 
 Wrangler authenticates with an account API token scoped to the `elevation` Worker, since `wrangler login` does not support Worker-scoped permissions. Keep both values out of the repository. The custom domain is managed in the Cloudflare dashboard, so `wrangler.jsonc` has no `routes` and a deploy leaves the domain unchanged.
 
