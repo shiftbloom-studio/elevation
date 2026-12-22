@@ -1,6 +1,7 @@
 import { createHeightChart, element, fillFacts, fillNotes, fillSources, length, metres } from "./chart";
 import type { SourceNames } from "./chart";
 import { lookUpHeights } from "./heights";
+import { copyLink } from "./link";
 import type { Point, createMap } from "./map";
 import { EARTH_RADIUS, RouteError, splitRuns } from "./route";
 import type { ProfilePoint, RoutePoint, Run } from "./route";
@@ -23,6 +24,7 @@ export function initializeSight({ map, onStart, names }: Options) {
   const heightB = element<HTMLInputElement>("sight-height-b");
   const checkButton = element<HTMLButtonElement>("sight-check");
   const clearButton = element<HTMLButtonElement>("sight-clear");
+  const linkButton = element<HTMLButtonElement>("sight-link");
   const status = element("sight-status");
   const panel = element("sight");
   const title = element("sight-title");
@@ -63,6 +65,7 @@ export function initializeSight({ map, onStart, names }: Options) {
   function drawSight() {
     checkButton.disabled = samples.length === 0;
     clearButton.disabled = ends.length === 0;
+    linkButton.disabled = samples.length === 0;
     map()?.setRoute(samples.length ? [samples] : [], false);
     drawMarks();
   }
@@ -190,13 +193,27 @@ export function initializeSight({ map, onStart, names }: Options) {
     // The ground is already known, so new heights need no new lookup.
     showAnswer(false);
   });
-  clearButton.addEventListener("click", () => setEnds([]));
+  clearButton.addEventListener("click", () => {
+    onStart();
+    setEnds([]);
+  });
+  linkButton.addEventListener("click", () => {
+    if (form.reportValidity()) void copyLink({ tool: "sight", points: ends, heights: [heightA.valueAsNumber, heightB.valueAsNumber] }, say);
+  });
 
   return {
     addPoint,
+    /** Shows a sight line from a link, with its answer. */
+    openLink(points: Point[], heights: [number, number]) {
+      [heightA.valueAsNumber, heightB.valueAsNumber] = heights;
+      setEnds(points);
+      map()?.showRoute();
+      void check();
+    },
     /** Draws the current line on the map, after it has loaded or after another tool used it. */
-    restore() {
+    restore(fit: boolean) {
       drawSight();
+      if (fit) map()?.showRoute();
       chart.select(undefined);
     },
     mapUnavailable() {

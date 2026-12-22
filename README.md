@@ -26,6 +26,8 @@ A fourth tool answers when the sun reaches a place on a given day. The browser w
 
 How well this holds: the sun's position is within 0.01° of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for 100 moments between the equator and Tromsø. For 240 random pairs of a place and a day around Elm in Switzerland, against every few metres of the 2 m swissALTI3D grid, 96 % of the first and last times were within 5 minutes and 2 % were off by more than 10. Viganella in Italy, whose sun is known to return on 2 February, gets its first sun on that day. Where the sun skims along a ridge, a few metres of ground can move a time much further.
 
+"Copy link" in the route, sight line and sun tools puts the points into the address behind the `#`, for example `/#sun=46.918586,9.172021&day=2027-03-13`. Browsers do not send that part to the server, though opening the link looks up the heights of those places. A link is only made on a click and never from a GPX file.
+
 ## Run the Vienna sample
 
 Use Node.js 26 (CI runs 26; `engines` requires 22.12 or newer) and a Python environment that supports the pinned NumPy and Rasterio wheels. The sample reads only the needed byte ranges from Mapterhorn’s original archive and seeds the local Workers R2 emulator. It covers central Vienna on the same grid as the national release.

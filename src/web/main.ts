@@ -3,6 +3,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./style.css";
 import { elevationGeneration, getSavedElevation, isElevation, saveElevation } from "./elevation-cache";
 import type { Elevation } from "./elevation-cache";
+import { isLink, readLink } from "./link";
 import type { Point, createMap } from "./map";
 import { initializeProfile } from "./profile";
 import { initializeSight } from "./sight-view";
@@ -47,6 +48,7 @@ let icelandDataset: Dataset | undefined;
 let globalDataset: Dataset | undefined;
 let regionalSources = new Map<string, string>();
 let userHasSelected = false;
+let linkBroken = false;
 let datasetMetadata: DatasetMetadata | undefined;
 let metadataRequest: Promise<DatasetMetadata> | undefined;
 
@@ -161,13 +163,41 @@ const sightMode = element<HTMLInputElement>("mode-sight");
 const sunMode = element<HTMLInputElement>("mode-sun");
 const currentMode = () => routeMode.checked ? "route" : sightMode.checked ? "sight" : sunMode.checked ? "sun" : "point";
 const names = { datumName, sourceName };
-const onStart = () => { userHasSelected = true; };
+const onStart = () => {
+  userHasSelected = true;
+  forgetLink();
+};
 // The tools draw into the same map layers, so each one reaches the map only while it is in use.
 const profile = initializeProfile({ map: () => currentMode() === "route" || currentMode() === "point" ? map : undefined, onStart, names });
 const sight = initializeSight({ map: () => currentMode() === "sight" ? map : undefined, onStart, names });
 const sun = initializeSun({ map: () => currentMode() === "sun" ? map : undefined, onStart, names });
 
-function showMode() {
+/** The address must not keep a link that no longer matches what the page shows. */
+function forgetLink() {
+  if (isLink(location.hash)) history.replaceState(null, "", location.pathname + location.search);
+}
+
+function openLink() {
+  if (!isLink(location.hash)) return;
+  const link = readLink(location.hash);
+  if (!link) {
+    linkBroken = true;
+    mapMessage("This link is incomplete or damaged. Ask for it again, or choose a place yourself.");
+    window.setTimeout(() => {
+      linkBroken = false;
+      mapMessage("");
+    }, 10_000);
+    return;
+  }
+  userHasSelected = true;
+  ({ route: routeMode, sight: sightMode, sun: sunMode })[link.tool].checked = true;
+  showMode();
+  if (link.tool === "route") profile.openLink(link.points);
+  else if (link.tool === "sight") sight.openLink(link.points, link.heights);
+  else sun.openLink(link.points[0], link.day);
+}
+
+function showMode(fit = false) {
   const mode = currentMode();
   viewer.dataset.mode = mode;
   element("point-tool").hidden = mode !== "point";
@@ -176,19 +206,18 @@ function showMode() {
   element("sun-tool").hidden = mode !== "sun";
   map?.setMode(mode);
   if (mode === "sight") {
-    sight.restore();
+    sight.restore(fit);
   } else if (mode === "sun") {
-    sun.restore();
+    sun.restore(fit);
   } else {
     map?.setSightMarks([]);
     profile.restore(false);
   }
 }
 
-pointMode.addEventListener("change", showMode);
-routeMode.addEventListener("change", showMode);
-sightMode.addEventListener("change", showMode);
-sunMode.addEventListener("change", showMode);
+for (const mode of [pointMode, routeMode, sightMode, sunMode]) mode.addEventListener("change", () => showMode());
+viewer.addEventListener("input", forgetLink);
+window.addEventListener("hashchange", openLink);
 
 const dropHint = element("drop-hint");
 const carriesFile = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
@@ -236,11 +265,14 @@ form.addEventListener("submit", (event) => {
 async function initializeMap() {
   try {
     const { createMap } = await import("./map");
-    map = createMap(element("terrain-map"), mapSelection, mapMessage);
+    map = createMap(element("terrain-map"), mapSelection, (message) => {
+      // The map clears its own message once it has loaded, but not the one about the link.
+      if (message || !linkBroken) mapMessage(message);
+    });
     setInitialMapView();
     map.setPoint(selected, userHasSelected && currentMode() === "point");
     profile.restore(true);
-    showMode();
+    showMode(true);
     if (!elevationUnit.hidden) map.setReading(`${elevationValue.textContent} m`);
   } catch {
     mapMessage("The map is unavailable in this browser. You can still enter coordinates.");
@@ -313,5 +345,6 @@ async function initializeDataset() {
 }
 
 showMode();
+openLink();
 void initializeMap();
 void initializeDataset();
