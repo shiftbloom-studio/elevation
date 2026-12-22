@@ -1,6 +1,7 @@
 import { createHeightChart, element, fillFacts, fillNotes, fillSources, length, metres } from "./chart";
 import type { SourceNames } from "./chart";
 import { lookUpHeights } from "./heights";
+import { MAX_LINK_POINTS, copyLink } from "./link";
 import type { Point, createMap } from "./map";
 import { MAX_SAMPLES, RouteError, profileCsv, readGpx, sampleRoute, splitRuns, summarize } from "./route";
 import type { ProfilePoint, Run } from "./route";
@@ -18,6 +19,7 @@ export function initializeProfile({ map, onStart, names }: Options) {
   const showButton = element<HTMLButtonElement>("route-show");
   const undoButton = element<HTMLButtonElement>("route-undo");
   const clearButton = element<HTMLButtonElement>("route-clear");
+  const linkButton = element<HTMLButtonElement>("route-link");
   const fileInput = element<HTMLInputElement>("route-file");
   const status = element("route-status");
   const panel = element("profile");
@@ -52,6 +54,7 @@ export function initializeProfile({ map, onStart, names }: Options) {
     showButton.disabled = fileName === undefined && points < 2;
     undoButton.disabled = fileName !== undefined || points === 0;
     clearButton.disabled = points === 0;
+    linkButton.disabled = fileName === undefined && points < 2;
     map()?.setRoute(lines, fileName === undefined);
   }
 
@@ -152,11 +155,18 @@ export function initializeProfile({ map, onStart, names }: Options) {
 
   showButton.addEventListener("click", () => void showProfile());
   undoButton.addEventListener("click", () => {
+    onStart();
     const points = (lines[0] ?? []).slice(0, -1);
     setRoute(points.length ? [points] : []);
     say(points.length ? `${points.length} ${points.length === 1 ? "point" : "points"} on the map.` : "");
   });
+  linkButton.addEventListener("click", () => {
+    if (fileName !== undefined) say("A link can only hold a route you drew on the map. Your GPX file stays in this browser.");
+    else if (lines[0].length > MAX_LINK_POINTS) say(`A link can hold up to ${MAX_LINK_POINTS} points. This route has ${lines[0].length}.`, true);
+    else void copyLink({ tool: "route", points: lines[0] }, say);
+  });
   clearButton.addEventListener("click", () => {
+    onStart();
     setRoute([]);
     say("");
   });
@@ -180,6 +190,12 @@ export function initializeProfile({ map, onStart, names }: Options) {
   return {
     addPoint,
     openFile,
+    /** Shows a route from a link, with its profile. */
+    openLink(points: Point[]) {
+      setRoute([points]);
+      map()?.showRoute();
+      void showProfile();
+    },
     /** Draws the current route on the map, after it has loaded or after another tool used it. */
     restore(fit: boolean) {
       showRoute();

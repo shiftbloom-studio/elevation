@@ -1,6 +1,7 @@
 import { SVG, draw, element, fillFacts, fillNotes, length, metres, referenceName, ticks } from "./chart";
 import type { SourceNames } from "./chart";
 import { lookUpHeights } from "./heights";
+import { copyLink } from "./link";
 import type { Point, createMap } from "./map";
 import { RouteError, heightSystem } from "./route";
 import { SURFACE_SOURCES } from "./sight-view";
@@ -40,6 +41,7 @@ export function initializeSun({ map, onStart, names }: Options) {
   const form = element<HTMLFormElement>("sun-form");
   const dayInput = element<HTMLInputElement>("sun-day");
   const findButton = element<HTMLButtonElement>("sun-find");
+  const linkButton = element<HTMLButtonElement>("sun-link");
   const status = element("sun-status");
   const panel = element("sun");
   const title = element("sun-title");
@@ -99,10 +101,10 @@ export function initializeSun({ map, onStart, names }: Options) {
   }
 
   function setPlace(point: Point) {
-    onStart();
     closeAnswer();
     place = point;
     findButton.disabled = false;
+    linkButton.disabled = false;
     say(`${point.latitude.toFixed(4)}, ${point.longitude.toFixed(4)} is set.`);
     drawMap();
   }
@@ -370,6 +372,9 @@ export function initializeSun({ map, onStart, names }: Options) {
     event.preventDefault();
     void find();
   });
+  linkButton.addEventListener("click", () => {
+    if (place && form.reportValidity()) void copyLink({ tool: "sun", points: [place], day: dayInput.value }, say);
+  });
   dayInput.addEventListener("input", () => {
     closeAnswer();
     findButton.disabled = !place;
@@ -378,10 +383,22 @@ export function initializeSun({ map, onStart, names }: Options) {
   });
 
   return {
-    setPlace,
+    setPlace(point: Point) {
+      onStart();
+      setPlace(point);
+    },
+    /** Shows a place and day from a link, with the answer. */
+    openLink(point: Point, day: string) {
+      dayInput.value = day;
+      setPlace(point);
+      map()?.showPlace(point);
+      void find();
+    },
     /** Draws the current place on the map, after it has loaded or after another tool used it. */
-    restore() {
+    restore(fit: boolean) {
       drawMap();
+      if (fit && shown) map()?.showRoute(60);
+      else if (fit && place) map()?.showPlace(place);
       select(undefined);
     },
     mapUnavailable() {

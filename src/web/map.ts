@@ -170,6 +170,9 @@ export function createMap(
           .setLngLat([point.longitude, point.latitude]).addTo(map);
       });
     },
+    showPlace({ latitude, longitude }: Point) {
+      map.jumpTo({ center: [longitude, latitude], zoom: 11 });
+    },
     showRoute(sides = 48) {
       const bounds = new LngLatBounds();
       for (const line of route) for (const point of line) bounds.extend(point);
