@@ -27,39 +27,83 @@
       <section class="intro" aria-labelledby="page-title">
         <p class="eyebrow intro-tag">An open tool by shiftbloom studio</p>
         <h1 id="page-title">Elevation lookup<span class="seed">.</span></h1>
-        <p>Find the elevation at a point using the finest available raster.</p>
+        <p>Find the elevation at a point or along a route using the finest available raster.</p>
       </section>
 
-      <section class="viewer" aria-label="Elevation explorer">
+      <section id="viewer" class="viewer" aria-label="Elevation explorer">
         <div class="map-panel" aria-describedby="map-help">
           <div id="terrain-map" class="terrain-map"></div>
+          <div id="drop-hint" class="drop-hint" hidden>
+            <p><strong>Drop the GPX file to see its height profile.</strong> The file stays in your browser. Up to <span id="drop-limit">256</span> points along the route are sent to look up their heights.</p>
+          </div>
           <div id="map-status" class="map-status" aria-live="polite">Loading map…</div>
           <div class="map-stamp" aria-hidden="true"><span class="seed-dot"></span><span id="map-area">Elevation</span></div>
         </div>
 
         <div class="inspector">
-          <h2>Look up a point</h2>
-          <p id="map-help" class="instructions">Click the map or enter coordinates in decimal degrees.</p>
-          <form id="coordinate-form" action="/api/elevation" method="get" aria-label="Look up coordinates">
-            <div class="fields">
-              <label for="latitude">Latitude
-                <input id="latitude" name="lat" type="number" inputmode="decimal" step="any" min="-90" max="90" value="48.2082" required />
-              </label>
-              <label for="longitude">Longitude
-                <input id="longitude" name="lon" type="number" inputmode="decimal" step="any" min="-180" max="180" value="16.3738" required />
-              </label>
-            </div>
-            <button type="submit" class="lookup-button">
-              Find elevation
-              <svg width="17" height="17" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8h10.75m-4.5-4.5L13.25 8l-4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-          </form>
+          <fieldset class="modes">
+            <legend class="visually-hidden">What to look up</legend>
+            <label><input id="mode-point" type="radio" name="mode" checked /><span>Point</span></label>
+            <label><input id="mode-route" type="radio" name="mode" /><span>Route</span></label>
+          </fieldset>
 
-          <div id="result" class="result" role="status" aria-atomic="true" data-state="idle">
-            <p class="eyebrow result-label">Elevation</p>
-            <div class="result-reading"><span id="elevation-value">—</span><span class="result-unit" id="elevation-unit" hidden>m</span></div>
-            <p id="result-detail" class="result-detail">The elevation will appear here.</p>
+          <div id="point-tool" class="tool">
+            <h2>Look up a point</h2>
+            <p id="map-help" class="instructions">Click the map or enter coordinates in decimal degrees.</p>
+            <form id="coordinate-form" action="/api/elevation" method="get" aria-label="Look up coordinates">
+              <div class="fields">
+                <label for="latitude">Latitude
+                  <input id="latitude" name="lat" type="number" inputmode="decimal" step="any" min="-90" max="90" value="48.2082" required />
+                </label>
+                <label for="longitude">Longitude
+                  <input id="longitude" name="lon" type="number" inputmode="decimal" step="any" min="-180" max="180" value="16.3738" required />
+                </label>
+              </div>
+              <button type="submit" class="lookup-button">
+                Find elevation
+                <svg width="17" height="17" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8h10.75m-4.5-4.5L13.25 8l-4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </form>
+
+            <div id="result" class="result" role="status" aria-atomic="true" data-state="idle">
+              <p class="eyebrow result-label">Elevation</p>
+              <div class="result-reading"><span id="elevation-value">—</span><span class="result-unit" id="elevation-unit" hidden>m</span></div>
+              <p id="result-detail" class="result-detail">The elevation will appear here.</p>
+            </div>
           </div>
+
+          <div id="route-tool" class="tool" hidden>
+            <h2>Measure a route</h2>
+            <p id="route-help" class="instructions">Click along your route on the map, or open a GPX file. You can also drop the file on this page.</p>
+            <button id="route-show" type="button" class="lookup-button" disabled>Show height profile</button>
+            <div class="route-actions">
+              <button id="route-undo" type="button" class="plain-button" disabled>Remove last point</button>
+              <button id="route-clear" type="button" class="plain-button" disabled>Clear route</button>
+              <label class="plain-button file-button"><input id="route-file" class="visually-hidden" type="file" />Open GPX file</label>
+            </div>
+            <p id="route-status" class="route-status" role="status"></p>
+            <p class="route-privacy">A GPX file stays in your browser. Up to <span id="route-limit">256</span> points along the route are sent to look up their heights.</p>
+          </div>
+        </div>
+
+        <div id="profile" class="profile" role="region" aria-labelledby="profile-title" hidden>
+          <div class="profile-head">
+            <h2 id="profile-title">Height profile</h2>
+            <button id="profile-csv" type="button" class="plain-button">Download CSV</button>
+          </div>
+          <dl id="profile-facts" class="profile-facts"></dl>
+          <p id="profile-readout" class="profile-readout"></p>
+          <div id="profile-chart" class="profile-chart" role="slider" tabindex="0" aria-label="Position on the route" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+          <div id="profile-notes" class="profile-notes"></div>
+          <details class="profile-details">
+            <summary>Where these heights come from</summary>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th scope="col">Along the route</th><th scope="col">Height reference</th><th scope="col">Grid</th></tr></thead>
+                <tbody id="profile-sources"></tbody>
+              </table>
+            </div>
+          </details>
         </div>
       </section>
 

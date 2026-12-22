@@ -4,6 +4,7 @@ import "./style.css";
 import { elevationGeneration, getSavedElevation, isElevation, saveElevation } from "./elevation-cache";
 import type { Elevation } from "./elevation-cache";
 import type { Point, createMap } from "./map";
+import { initializeProfile } from "./profile";
 
 type Dataset = {
   id: string;
@@ -81,6 +82,24 @@ function unavailableMessage(code: string | undefined) {
   }
 }
 
+function datumName(code: string) {
+  return code === "EPSG:9274" ? "EVRF2000 Austria"
+    : code === "EPSG:5703" ? "NAVD88"
+    : code === "EPSG:7837" ? "DHHN2016"
+    : code === "EPSG:5783" ? "DHHN92"
+    : code === "EPSG:8089" ? "ISH2004"
+    : code === "EPSG:3855" ? "EGM2008" : code;
+}
+
+function sourceName({ dataset, sourceId }: Pick<Partial<Elevation>, "dataset" | "sourceId">) {
+  return dataset === "usgs3dep13" ? "USGS terrain grid"
+    : dataset === "is-dem" ? "Icelandic terrain grid"
+    : dataset === "de-dgm1" || dataset === "de-dgm025" ? "German terrain grid"
+    : typeof dataset === "string" && dataset.startsWith("mapterhorn-")
+      ? regionalSources.get(sourceId ?? "") ?? "Mapterhorn terrain grid"
+    : dataset === "glo30" ? "Copernicus surface grid" : "terrain grid";
+}
+
 async function lookup(point: Point, revealOnMap: boolean) {
   request?.abort();
   const sequence = ++requestSequence;
@@ -115,18 +134,8 @@ async function lookup(point: Point, revealOnMap: boolean) {
         if (datasetMetadata && datasetMetadata.generation !== generation) datasetMetadata = undefined;
         saveElevation(query, generation, payload);
       }
-      const verticalDatum = payload.verticalDatum === "EPSG:9274" ? "EVRF2000 Austria"
-        : payload.verticalDatum === "EPSG:5703" ? "NAVD88"
-        : payload.verticalDatum === "EPSG:7837" ? "DHHN2016"
-        : payload.verticalDatum === "EPSG:5783" ? "DHHN92"
-        : payload.verticalDatum === "EPSG:8089" ? "ISH2004"
-        : payload.verticalDatum === "EPSG:3855" ? "EGM2008" : payload.verticalDatum;
-      const source = payload.dataset === "usgs3dep13" ? "USGS terrain grid"
-        : payload.dataset === "is-dem" ? "Icelandic terrain grid"
-        : payload.dataset === "de-dgm1" || payload.dataset === "de-dgm025" ? "German terrain grid"
-        : typeof payload.dataset === "string" && payload.dataset.startsWith("mapterhorn-")
-          ? regionalSources.get(payload.sourceId ?? "") ?? "Mapterhorn terrain grid"
-        : payload.dataset === "glo30" ? "Copernicus surface grid" : "terrain grid";
+      const verticalDatum = payload.verticalDatum && datumName(payload.verticalDatum);
+      const source = sourceName(payload);
       const resolution = typeof payload.resolution === "number" ? `${payload.resolution} m ${source}` : "Metres";
       const datumLabel = verticalDatum === "source-defined" ? "Source vertical datum" : verticalDatum;
       const detail = datumLabel ? `${resolution} · ${datumLabel}` : resolution;
@@ -143,7 +152,52 @@ async function lookup(point: Point, revealOnMap: boolean) {
   }
 }
 
+const viewer = element("viewer");
+const pointMode = element<HTMLInputElement>("mode-point");
+const routeMode = element<HTMLInputElement>("mode-route");
+const profile = initializeProfile({
+  map: () => map,
+  onStart: () => { userHasSelected = true; },
+  datumName,
+  sourceName,
+});
+
+function showMode() {
+  viewer.dataset.mode = routeMode.checked ? "route" : "point";
+  element("point-tool").hidden = routeMode.checked;
+  element("route-tool").hidden = !routeMode.checked;
+  map?.setRouteMode(routeMode.checked);
+}
+
+pointMode.addEventListener("change", showMode);
+routeMode.addEventListener("change", showMode);
+
+const dropHint = element("drop-hint");
+const carriesFile = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+window.addEventListener("dragover", (event) => {
+  if (!carriesFile(event)) return;
+  event.preventDefault();
+  dropHint.hidden = false;
+});
+window.addEventListener("dragleave", (event) => {
+  if (event.relatedTarget === null) dropHint.hidden = true;
+});
+window.addEventListener("drop", (event) => {
+  if (!carriesFile(event)) return;
+  event.preventDefault();
+  dropHint.hidden = true;
+  const file = event.dataTransfer?.files[0];
+  if (!file) return;
+  routeMode.checked = true;
+  showMode();
+  void profile.openFile(file);
+});
+
 function mapSelection({ latitude, longitude }: Point) {
+  if (routeMode.checked) {
+    profile.addPoint({ latitude: Number(latitude.toFixed(7)), longitude: Number(longitude.toFixed(7)) });
+    return;
+  }
   userHasSelected = true;
   // Seven decimal places retain sufficient precision for the sub-metre source grids.
   latitudeInput.value = latitude.toFixed(7);
@@ -162,10 +216,13 @@ async function initializeMap() {
     const { createMap } = await import("./map");
     map = createMap(element("terrain-map"), mapSelection, mapMessage);
     setInitialMapView();
-    map.setPoint(selected, userHasSelected);
+    map.setPoint(selected, userHasSelected && !routeMode.checked);
+    profile.restore();
+    map.setRouteMode(routeMode.checked);
     if (!elevationUnit.hidden) map.setReading(`${elevationValue.textContent} m`);
   } catch {
     mapMessage("The map is unavailable in this browser. You can still enter coordinates.");
+    profile.mapUnavailable();
   }
 }
 
@@ -231,5 +288,6 @@ async function initializeDataset() {
   }
 }
 
+showMode();
 void initializeMap();
 void initializeDataset();

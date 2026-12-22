@@ -18,6 +18,8 @@ curl "https://elevation.shiftbloom.studio/api/elevation" \
 
 A batch accepts up to 32 locations and returns results in input order. Each result identifies its raster and vertical datum. A gap in coverage, such as a point in the open ocean, returns `NO_DATA` for that location. An unavailable release returns `503`.
 
+The map also measures routes. Draw a line or open a GPX file to get its height profile with climb, descent and a CSV of the sampled points. The GPX file is read in the browser. At most 256 points along the route go to the batch API, which leaves room within the public rate limit. The profile stops where the height system changes or terrain data is missing, and climb and descent skip these places. Sources that name no height reference are each treated as a system of their own.
+
 ## Run the Vienna sample
 
 Use Node.js 26 (CI runs 26; `engines` requires 22.12 or newer) and a Python environment that supports the pinned NumPy and Rasterio wheels. The sample reads only the needed byte ranges from Mapterhorn’s original archive and seeds the local Workers R2 emulator. It covers central Vienna on the same grid as the national release.

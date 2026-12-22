@@ -12,7 +12,7 @@ TypeScript (run natively by Node via `--experimental-strip-types`, so erasable s
 
 - `src/core/` runtime-neutral lookup core: `terrain.ts` (catalog and datasets), `packed-*.ts`/`projected-terrain.ts` (block formats), `native-raster.ts` + `ostn15.ts` (native grids), `bytes.ts`.
 - `src/worker/` Worker: `index.ts` (env, release wiring, isolate cache), `api.ts` (routes), `storage.ts` (R2), `native-lerc.ts`.
-- `src/web/` browser app (`main.ts`, `map.ts`, `elevation-cache.ts`, `style.css`); `index.html`, `public/` static files.
+- `src/web/` browser app (`main.ts`, `map.ts`, `elevation-cache.ts`, `style.css`; `route.ts` route sampling, climb and CSV; `profile.ts` route tool and chart); `index.html`, `public/` static files.
 - `scripts/` Node tools (seed, load test, deploy verification, R2 smoke read) and `scripts/data/` Python importers and release publishers.
 - `test/` Node `node:test` files (`*.test.mjs`) and Python tests (`test_*.py`) for the importers.
 - `wrangler.jsonc` Worker config; `.github/workflows/ci.yml` and `deploy.yml`.
