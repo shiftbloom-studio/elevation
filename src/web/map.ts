@@ -1,6 +1,8 @@
-import { Map, Marker, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import { LngLatBounds, Map, Marker, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import type { GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { continuousLongitudes } from "./route";
 
 export type Point = { latitude: number; longitude: number };
 
@@ -42,8 +44,52 @@ export function createMap(
   markerElement.append(markerReading);
   const marker = new Marker({ element: markerElement, anchor: "bottom" });
   const canvas = map.getCanvas();
-  canvas.setAttribute("aria-label", "Elevation map. Use the arrow keys to pan and Enter to look up the map centre.");
-  canvas.setAttribute("aria-describedby", "map-help");
+  const describeCanvas = (enter: string, help: string) => {
+    canvas.setAttribute("aria-label", `Elevation map. Use the arrow keys to pan and Enter to ${enter}.`);
+    canvas.setAttribute("aria-describedby", help);
+  };
+  describeCanvas("look up the map centre", "map-help");
+
+  let route: [number, number][][] = [];
+  let routeCorners: [number, number][] = [];
+  let routeMode = false;
+  let position: [number, number] | undefined;
+
+  // A layer and not a Marker, because a Marker wraps longitudes past 180° away from the drawn route.
+  function drawPosition() {
+    void map.getSource<GeoJSONSource>("route-position")?.setData({
+      type: "FeatureCollection",
+      features: position && routeMode ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: position } }] : [],
+    });
+  }
+
+  function drawRoute() {
+    void map.getSource<GeoJSONSource>("route")?.setData({
+      type: "FeatureCollection",
+      features: [
+        { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: route.filter((line) => line.length > 1) } },
+        { type: "Feature", properties: { corner: true }, geometry: { type: "MultiPoint", coordinates: routeCorners } },
+      ],
+    });
+  }
+
+  map.once("style.load", () => {
+    map.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    const layout = { "line-join": "round", "line-cap": "round" } as const;
+    map.addLayer({ id: "route-edge", type: "line", source: "route", layout, paint: { "line-color": "#ffffff", "line-width": 7 } });
+    map.addLayer({ id: "route-line", type: "line", source: "route", layout, paint: { "line-color": "#c81040", "line-width": 3.5 } });
+    map.addLayer({
+      id: "route-corners", type: "circle", source: "route", filter: ["has", "corner"],
+      paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-stroke-color": "#c81040", "circle-stroke-width": 2.5 },
+    });
+    map.addSource("route-position", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({
+      id: "route-position", type: "circle", source: "route-position",
+      paint: { "circle-radius": 5.5, "circle-color": "#1a1216", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+    });
+    drawRoute();
+    drawPosition();
+  });
 
   const timer = window.setTimeout(() => {
     onStatus("The basemap is taking longer to load. You can enter coordinates instead.");
@@ -87,6 +133,37 @@ export function createMap(
       if (reveal && !map.getBounds().contains([longitude, latitude])) {
         map.easeTo({ center: [longitude, latitude] });
       }
+    },
+    setRouteMode(active: boolean) {
+      routeMode = active;
+      drawPosition();
+      if (active) {
+        // Two quick clicks set two points and must not zoom.
+        map.doubleClickZoom.disable();
+        describeCanvas("add the map centre to the route", "route-help");
+      } else {
+        map.doubleClickZoom.enable();
+        describeCanvas("look up the map centre", "map-help");
+      }
+    },
+    setRoute(lines: Point[][], showCorners: boolean) {
+      const longitudes = continuousLongitudes(lines.flat());
+      let index = 0;
+      route = lines.map((line) => line.map(({ latitude }) => [longitudes[index++], latitude]));
+      // Without world copies the map ends at the date line and would cut the route off there.
+      map.setRenderWorldCopies(longitudes.some((longitude) => Math.abs(longitude) > 180));
+      routeCorners = showCorners ? route.flat() : [];
+      drawRoute();
+    },
+    showRoute() {
+      const bounds = new LngLatBounds();
+      for (const line of route) for (const point of line) bounds.extend(point);
+      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 48, maxZoom: 16, duration: 0 });
+    },
+    /** Takes the longitude as drawn, which can lie past 180°. */
+    setRoutePosition(point: Point | undefined) {
+      position = point && [point.longitude, point.latitude];
+      drawPosition();
     },
   };
 }
