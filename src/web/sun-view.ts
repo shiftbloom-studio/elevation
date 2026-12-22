@@ -26,7 +26,7 @@ type Moment = { time: number; azimuth: number; sun: number; ground: number | nul
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const longDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const direction = (azimuth: number) => DIRECTIONS[Math.round(azimuth / 45) % 8];
-const degrees = (angle: number) => `${angle.toLocaleString("en-GB", { maximumFractionDigits: 1 })}°`;
+const degrees = (angle: number) => `${angle.toLocaleString("en-GB", { maximumFractionDigits: 1, signDisplay: "negative" })}°`;
 const between = ({ from, to }: SunSpan) => `from about ${clock.format(from)} to ${clock.format(to)}`;
 const list = (parts: string[]) => new Intl.ListFormat("en-GB").format(parts);
 
@@ -89,8 +89,8 @@ export function initializeSun({ map, onStart, names }: Options) {
     map()?.setRoute(place ? [first, last].filter((end) => end !== undefined).map((end) => [place!, end]) : [], false);
     map()?.setSightMarks([
       ...place ? [{ point: place, label: "", blocked: false }] : [],
-      ...first ? [{ point: first, label: `First sun ${clock.format(sunny[0].from)}`, blocked: true }] : [],
-      ...last ? [{ point: last, label: `Last sun ${clock.format(sunny.at(-1)!.to)}`, blocked: true }] : [],
+      ...first ? [{ point: first, label: "First sun", blocked: true }] : [],
+      ...last ? [{ point: last, label: "Last sun", blocked: true }] : [],
     ]);
   }
 
@@ -165,7 +165,7 @@ export function initializeSun({ map, onStart, names }: Options) {
     const close = -best < CLOSE_CALL ? " The sun only just clears the ridge. Small errors in the terrain data can turn the answer around." : "";
     return [
       certain ? `First sun at about ${clock.format(first.from)}` : `Sun from about ${clock.format(first.from)}, perhaps earlier`,
-      `On ${date} the last sun is at about ${clock.format(last.to)}.${hidden}${gaps}${close}`,
+      `On ${date} ${unknown.some(({ from }) => from >= last.to) ? "the sun is surely in view until" : "the last sun is at"} about ${clock.format(last.to)}.${hidden}${gaps}${close}`,
     ];
   }
 
@@ -190,7 +190,7 @@ export function initializeSun({ map, onStart, names }: Options) {
       `Times are in the time zone of this device, ${clock.resolvedOptions().timeZone}.`,
       "Bare-ground models leave out trees and buildings. They can keep the sun away for longer.",
       ...surface ? ["Part of the ground comes from a surface model. Its coarse cells can already hold trees and roofs."] : [],
-      ...rays.length ? [`The ground was read at ${points.length.toLocaleString("en-GB")} points, most of them on ridges that could hide the sun. A narrow peak can still be missed, and where the sun skims along a ridge, a few metres of ground move the time by many minutes.`] : [],
+      ...rays.length ? [`The ground was read at ${points.length.toLocaleString("en-GB")} points, most of them on ridges that could hide the sun. A narrow peak can still be missed, and where the sun skims along a ridge, a few metres of ground move the time by many minutes. Away from the first and last sun the drawn skyline is rough.`] : [],
       ...systems > 1 ? [`The heights come from ${systems} height systems, which can lie a metre or two apart. That hardly matters for distant mountains but can move the time when a hill is close.`] : [],
       ...rays.length ? [`The times are for the upper edge of the sun, seen ${EYE_HEIGHT} m above the ground through average air.`] : [],
     ]);
@@ -215,6 +215,8 @@ export function initializeSun({ map, onStart, names }: Options) {
     select(undefined);
     renderChart();
     drawMap();
+    // Leaves room for the labels beside the two ridges.
+    map()?.showRoute(60);
     panel.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 

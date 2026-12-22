@@ -170,10 +170,10 @@ export function createMap(
           .setLngLat([point.longitude, point.latitude]).addTo(map);
       });
     },
-    showRoute() {
+    showRoute(sides = 48) {
       const bounds = new LngLatBounds();
       for (const line of route) for (const point of line) bounds.extend(point);
-      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 48, maxZoom: 16, duration: 0 });
+      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: { top: 48, bottom: 48, left: sides, right: sides }, maxZoom: 16, duration: 0 });
     },
     /** Takes the longitude as drawn, which can lie past 180°. */
     setRoutePosition(point: Point | undefined) {
