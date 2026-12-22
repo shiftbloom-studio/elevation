@@ -305,7 +305,7 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
 .route-status { min-height: 1.55em; margin-block: .9rem; font-size: .92rem; overflow-wrap: anywhere; }
 .route-status[data-state="error"] { color: var(--root); }
 .route-privacy { margin-top: auto; padding-top: .9rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
-.viewer[data-mode="route"] .location-marker { display: none; }
+.viewer:not([data-mode="point"]) .location-marker { display: none; }
 .drop-hint {
   position: absolute;
   z-index: 3;
@@ -328,9 +328,30 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
   background: var(--light);
 }
 
-.viewer[data-mode="point"] .profile { display: none; }
+.viewer:not([data-mode="route"]) #profile, .viewer:not([data-mode="sight"]) #sight { display: none; }
+.sight-mark {
+  display: grid;
+  place-items: center;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #fff;
+  font: 650 .82rem/1 var(--mono);
+  box-shadow: 0 1px 5px rgb(26 18 22 / 38%);
+  pointer-events: none;
+}
+
+.sight-mark-blocked { height: auto; padding: .3rem .44rem; border: 1px solid var(--line-strong); border-radius: .24rem; background: var(--light); color: var(--root); font-size: .77rem; white-space: nowrap; }
+.field-hint { margin-top: .6rem; color: var(--muted); font-size: .85rem; }
+.sight-answer { margin-top: .4rem; max-width: 65ch; }
+.sight-key { display: flex; flex-wrap: wrap; gap: .2rem 1.4rem; font-size: .88rem; }
+.sight-key span { display: inline-flex; align-items: center; gap: .5rem; }
+.sight-key span::before { content: ""; width: 1.4rem; border-top: 2px solid var(--root); }
+.sight-key .key-line::before { border-color: var(--ink); }
 .profile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
-.profile-head h2 { min-width: 0; font-size: clamp(1.5rem, 2.35vw, 1.9rem); font-weight: 710; line-height: 1.15; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.profile-head h2, #sight-title { min-width: 0; font-size: clamp(1.5rem, 2.35vw, 1.9rem); font-weight: 710; line-height: 1.15; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .profile-facts { display: flex; flex-wrap: wrap; gap: .6rem 2.2rem; margin: 1rem 0 1.1rem; }
 .profile-facts dt { color: var(--muted); font-size: .85rem; }
 .profile-facts dd { margin: 0; font: 600 1.15rem/1.35 var(--mono); letter-spacing: -.04em; white-space: nowrap; }
@@ -344,6 +365,10 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
 .profile-chart .height { fill: none; stroke: var(--root); stroke-width: 2; stroke-linejoin: round; }
 .profile-chart .single { fill: var(--root); }
 .profile-chart .step { stroke: var(--ink); stroke-dasharray: 3 4; }
+.profile-chart .sight { fill: none; stroke: var(--ink); stroke-width: 1.75; }
+.profile-chart .mark { fill: var(--light); stroke: var(--root); stroke-width: 2.5; }
+.profile-chart .mark-line { stroke: var(--root); }
+.profile-chart .mark-label { fill: var(--root); font-weight: 650; }
 .profile-chart .cursor { stroke: var(--ink); }
 .profile-chart .cursor-dot { fill: var(--ink); stroke: var(--light); stroke-width: 2; }
 .profile-notes { display: grid; gap: .35rem; max-width: 75ch; font-size: .92rem; }

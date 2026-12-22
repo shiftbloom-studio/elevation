@@ -3,13 +3,13 @@ import type { Point } from "./map";
 /** Eight requests of 32 points stay within the public rate limit of the API. */
 export const MAX_SAMPLES = 256;
 const MAX_CORNERS = MAX_SAMPLES / 2;
-const MIN_SPACING = 1;
+export const MIN_SPACING = 1;
 /** Recorders split a track at every pause. A hop this short is the same track. */
 const PAUSE_HOP = 50;
 const CHUNK = 10_000;
 /** Two and a half times around the Earth. Anything longer is a broken file. */
 const MAX_LENGTH = 100_000_000;
-const EARTH_RADIUS = 6_371_008.8;
+export const EARTH_RADIUS = 6_371_008.8;
 const RADIANS = Math.PI / 180;
 
 export class RouteError extends Error {}

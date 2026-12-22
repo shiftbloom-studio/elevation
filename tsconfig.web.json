@@ -8,6 +8,7 @@
     "strict": true,
     "noEmit": true,
     "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
   "include": ["src/web/**/*.ts"]

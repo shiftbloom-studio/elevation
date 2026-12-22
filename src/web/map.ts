@@ -12,6 +12,8 @@ const AUSTRIA_BOUNDS = [[9.52, 46.35], [17.21, 49.03]] as const;
 // Approximate WGS 84 extent of the 9 × 9 source blocks around Vienna used for the sample.
 const VIENNA_SAMPLE_BOUNDS = [[16.3564, 48.1966], [16.3900, 48.2192]] as const;
 
+export type MapMode = "point" | "route" | "sight";
+
 export function createMap(
   container: HTMLElement,
   onSelect: (point: Point) => void,
@@ -52,14 +54,15 @@ export function createMap(
 
   let route: [number, number][][] = [];
   let routeCorners: [number, number][] = [];
-  let routeMode = false;
+  let mode: MapMode = "point";
+  let sightMarks: Marker[] = [];
   let position: [number, number] | undefined;
 
   // A layer and not a Marker, because a Marker wraps longitudes past 180° away from the drawn route.
   function drawPosition() {
     void map.getSource<GeoJSONSource>("route-position")?.setData({
       type: "FeatureCollection",
-      features: position && routeMode ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: position } }] : [],
+      features: position && mode !== "point" ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: position } }] : [],
     });
   }
 
@@ -134,13 +137,14 @@ export function createMap(
         map.easeTo({ center: [longitude, latitude] });
       }
     },
-    setRouteMode(active: boolean) {
-      routeMode = active;
+    setMode(next: MapMode) {
+      mode = next;
       drawPosition();
-      if (active) {
+      if (mode !== "point") {
         // Two quick clicks set two points and must not zoom.
         map.doubleClickZoom.disable();
-        describeCanvas("add the map centre to the route", "route-help");
+        if (mode === "route") describeCanvas("add the map centre to the route", "route-help");
+        else describeCanvas("set a point at the map centre", "sight-help");
       } else {
         map.doubleClickZoom.enable();
         describeCanvas("look up the map centre", "map-help");
@@ -154,6 +158,16 @@ export function createMap(
       map.setRenderWorldCopies(longitudes.some((longitude) => Math.abs(longitude) > 180));
       routeCorners = showCorners ? route.flat() : [];
       drawRoute();
+    },
+    setSightMarks(marks: { point: Point; label: string; blocked: boolean }[]) {
+      for (const mark of sightMarks) mark.remove();
+      sightMarks = marks.map(({ point, label, blocked }) => {
+        const markElement = document.createElement("div");
+        markElement.className = blocked ? "sight-mark sight-mark-blocked" : "sight-mark";
+        markElement.textContent = label;
+        return new Marker({ element: markElement, anchor: blocked ? "bottom" : "center", offset: blocked ? [0, -8] : [0, 0] })
+          .setLngLat([point.longitude, point.latitude]).addTo(map);
+      });
     },
     showRoute() {
       const bounds = new LngLatBounds();

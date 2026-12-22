@@ -20,6 +20,8 @@ A batch accepts up to 32 locations and returns results in input order. Each resu
 
 The map also measures routes. Draw a line or open a GPX file to get its height profile with climb, descent and a CSV of the sampled points. The GPX file is read in the browser. At most 256 points along the route go to the batch API, which leaves room within the public rate limit. The profile stops where the height system changes or terrain data is missing, and climb and descent skip these places. Sources that name no height reference are each treated as a system of their own.
 
+A third tool checks whether two points can see each other over the ground, from heights you enter for each end. It reads up to 256 points along the great circle and lowers the sight line by `a × b × (1 − k) ÷ (2 × R)`, where `a` and `b` are the distances to the two ends, `R` is 6,371 km and `k = 0.13` is the usual refraction coefficient for average air. It gives no answer over a data gap or a change of height system. Bare-ground models leave out trees and buildings, and a ridge narrower than the point spacing can be missed.
+
 ## Run the Vienna sample
 
 Use Node.js 26 (CI runs 26; `engines` requires 22.12 or newer) and a Python environment that supports the pinned NumPy and Rasterio wheels. The sample reads only the needed byte ranges from Mapterhorn’s original archive and seeds the local Workers R2 emulator. It covers central Vienna on the same grid as the national release.
