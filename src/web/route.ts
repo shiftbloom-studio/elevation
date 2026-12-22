@@ -7,6 +7,8 @@ const MIN_SPACING = 1;
 /** Recorders split a track at every pause. A hop this short is the same track. */
 const PAUSE_HOP = 50;
 const CHUNK = 10_000;
+/** Two and a half times around the Earth. Anything longer is a broken file. */
+const MAX_LENGTH = 100_000_000;
 const EARTH_RADIUS = 6_371_008.8;
 const RADIANS = Math.PI / 180;
 
@@ -33,6 +35,15 @@ export function distanceBetween(a: Point, b: Point) {
 
 function wrapLongitude(longitude: number) {
   return longitude > 180 ? longitude - 360 : longitude < -180 ? longitude + 360 : longitude;
+}
+
+/** Longitudes that run on past 180°, so that a drawn route crosses the date line the short way. */
+export function continuousLongitudes(points: Point[]) {
+  let previous = points[0]?.longitude ?? 0;
+  return points.map(({ longitude }) => {
+    previous = longitude + Math.round((previous - longitude) / 360) * 360;
+    return previous;
+  });
 }
 
 function mercator(latitude: number) {
@@ -89,8 +100,15 @@ function measure(points: Point[], start: number) {
 
 /** Spreads at most MAX_SAMPLES points along the route. Its ends, and its corners when there are few, are always kept. */
 export function sampleRoute(lines: Point[][]): RoutePoint[] {
+  const joined = joinParts(lines);
+  let direct = 0;
+  for (const points of joined) {
+    for (let index = 1; index < points.length; index += 1) direct += distanceBetween(points[index - 1], points[index]);
+  }
+  if (direct > MAX_LENGTH) throw new RouteError("This route is longer than 100,000 km. Check the file for wrong coordinates.");
+
   let total = 0;
-  const parts = joinParts(lines).map((points) => {
+  const parts = joined.map((points) => {
     const part = measure(points, total);
     total = part.end;
     return part;

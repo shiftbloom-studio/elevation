@@ -305,8 +305,7 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
 .route-status { min-height: 1.55em; margin-block: .9rem; font-size: .92rem; overflow-wrap: anywhere; }
 .route-status[data-state="error"] { color: var(--root); }
 .route-privacy { margin-top: auto; padding-top: .9rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
-.viewer[data-mode="route"] .location-marker, .viewer[data-mode="point"] .route-position { display: none; }
-.route-position { width: 1rem; height: 1rem; background: var(--ink); border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 5px rgb(26 18 22 / 38%); pointer-events: none; }
+.viewer[data-mode="route"] .location-marker { display: none; }
 .drop-hint {
   position: absolute;
   z-index: 3;

@@ -2,6 +2,7 @@ import { LngLatBounds, Map, Marker, NavigationControl, ScaleControl, setWorkerUr
 import type { GeoJSONSource } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { continuousLongitudes } from "./route";
 
 export type Point = { latitude: number; longitude: number };
 
@@ -51,10 +52,16 @@ export function createMap(
 
   let route: [number, number][][] = [];
   let routeCorners: [number, number][] = [];
-  const positionElement = document.createElement("div");
-  positionElement.className = "route-position";
-  positionElement.setAttribute("aria-hidden", "true");
-  const position = new Marker({ element: positionElement });
+  let routeMode = false;
+  let position: [number, number] | undefined;
+
+  // A layer and not a Marker, because a Marker wraps longitudes past 180° away from the drawn route.
+  function drawPosition() {
+    void map.getSource<GeoJSONSource>("route-position")?.setData({
+      type: "FeatureCollection",
+      features: position && routeMode ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: position } }] : [],
+    });
+  }
 
   function drawRoute() {
     void map.getSource<GeoJSONSource>("route")?.setData({
@@ -75,7 +82,13 @@ export function createMap(
       id: "route-corners", type: "circle", source: "route", filter: ["has", "corner"],
       paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-stroke-color": "#c81040", "circle-stroke-width": 2.5 },
     });
+    map.addSource("route-position", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({
+      id: "route-position", type: "circle", source: "route-position",
+      paint: { "circle-radius": 5.5, "circle-color": "#1a1216", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+    });
     drawRoute();
+    drawPosition();
   });
 
   const timer = window.setTimeout(() => {
@@ -122,6 +135,8 @@ export function createMap(
       }
     },
     setRouteMode(active: boolean) {
+      routeMode = active;
+      drawPosition();
       if (active) {
         // Two quick clicks set two points and must not zoom.
         map.doubleClickZoom.disable();
@@ -132,14 +147,11 @@ export function createMap(
       }
     },
     setRoute(lines: Point[][], showCorners: boolean) {
-      route = lines.map((line) => {
-        // Longitudes run on past 180° so that a line crosses the date line the short way.
-        let previous = line[0]?.longitude ?? 0;
-        return line.map(({ latitude, longitude }) => {
-          previous = longitude + Math.round((previous - longitude) / 360) * 360;
-          return [previous, latitude];
-        });
-      });
+      const longitudes = continuousLongitudes(lines.flat());
+      let index = 0;
+      route = lines.map((line) => line.map(({ latitude }) => [longitudes[index++], latitude]));
+      // Without world copies the map ends at the date line and would cut the route off there.
+      map.setRenderWorldCopies(longitudes.some((longitude) => Math.abs(longitude) > 180));
       routeCorners = showCorners ? route.flat() : [];
       drawRoute();
     },
@@ -148,9 +160,10 @@ export function createMap(
       for (const line of route) for (const point of line) bounds.extend(point);
       if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 48, maxZoom: 16, duration: 0 });
     },
+    /** Takes the longitude as drawn, which can lie past 180°. */
     setRoutePosition(point: Point | undefined) {
-      if (point) position.setLngLat([point.longitude, point.latitude]).addTo(map);
-      else position.remove();
+      position = point && [point.longitude, point.latitude];
+      drawPosition();
     },
   };
 }

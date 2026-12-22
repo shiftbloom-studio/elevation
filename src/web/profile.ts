@@ -1,5 +1,5 @@
 import type { Point, createMap } from "./map";
-import { MAX_SAMPLES, RouteError, profileCsv, readGpx, sampleRoute, splitRuns, summarize } from "./route";
+import { MAX_SAMPLES, RouteError, continuousLongitudes, profileCsv, readGpx, sampleRoute, splitRuns, summarize } from "./route";
 import type { Height, ProfilePoint, RoutePoint, Run } from "./route";
 
 const BATCH = 32;
@@ -75,7 +75,9 @@ export function initializeProfile({ map, onStart, datumName, sourceName }: Optio
   let lines: Point[][] = [];
   let fileName: string | undefined;
   let request: AbortController | undefined;
-  let profile: { points: ProfilePoint[]; runs: Run[] } | undefined;
+  let profile: { points: ProfilePoint[]; runs: Run[]; drawnLongitudes: number[] } | undefined;
+  /** Changes with every new route or file, so that a file still being read cannot replace a newer one. */
+  let routeVersion = 0;
   let selected: number | undefined;
 
   function say(message: string, error = false) {
@@ -101,6 +103,7 @@ export function initializeProfile({ map, onStart, datumName, sourceName }: Optio
   }
 
   function setRoute(next: Point[][], name?: string) {
+    routeVersion += 1;
     closeProfile();
     lines = next;
     fileName = name;
@@ -176,7 +179,7 @@ export function initializeProfile({ map, onStart, datumName, sourceName }: Optio
         say("No terrain data is available along this route.", true);
         return;
       }
-      profile = { points, runs: splitRuns(points) };
+      profile = { points, runs: splitRuns(points), drawnLongitudes: continuousLongitudes(points) };
       say("");
       renderProfile();
     } catch (error) {
@@ -193,15 +196,24 @@ export function initializeProfile({ map, onStart, datumName, sourceName }: Optio
 
   async function openFile(file: File) {
     onStart();
+    routeVersion += 1;
+    const version = routeVersion;
+    let route: Point[][];
     try {
       if (file.size > MAX_FILE_BYTES) throw new RouteError("This file is larger than 25 MB.");
-      const route = readGpx(await file.text());
-      setRoute(route, file.name);
-      map()?.showRoute();
-      await showProfile();
+      const text = await file.text();
+      if (version !== routeVersion) return;
+      route = readGpx(text);
+      // Refuses an unusable route while the current one is still in place.
+      sampleRoute(route);
     } catch (error) {
+      if (version !== routeVersion) return;
       say(error instanceof RouteError ? error.message : "This file could not be opened.", true);
+      return;
     }
+    setRoute(route, file.name);
+    map()?.showRoute();
+    await showProfile();
   }
 
   function referenceName(height: Height) {
@@ -367,7 +379,7 @@ export function initializeProfile({ map, onStart, datumName, sourceName }: Optio
     chart.setAttribute("aria-valuemax", String(profile.points.length - 1));
     chart.setAttribute("aria-valuenow", String(index ?? 0));
     chart.setAttribute("aria-valuetext", describe(point ?? profile.points[0]));
-    map()?.setRoutePosition(point);
+    map()?.setRoutePosition(point && { latitude: point.latitude, longitude: profile.drawnLongitudes[index!] });
     showCursor();
   }
 
