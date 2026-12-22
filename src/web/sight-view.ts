@@ -8,7 +8,7 @@ import { REFRACTION, checkSight, curveRise, sampleSight } from "./sight";
 
 /** Closer than this, the errors of the terrain data decide the answer. */
 const CLOSE_CALL = 2;
-const SURFACE_SOURCES = new Set(["glo30", "dkgreenland"]);
+export const SURFACE_SOURCES = new Set(["glo30", "dkgreenland"]);
 
 type Options = {
   map: () => ReturnType<typeof createMap> | undefined;

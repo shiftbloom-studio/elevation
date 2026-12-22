@@ -12,12 +12,15 @@ function pause(seconds: number, signal: AbortSignal) {
 }
 
 /** Asks for all heights in batches. The number of points must fit the public rate limit. */
-export async function lookUpHeights(points: RoutePoint[], signal: AbortSignal, say: (message: string) => void) {
+export async function lookUpHeights(
+  points: RoutePoint[], signal: AbortSignal, say: (message: string) => void,
+  progress = (done: number) => done ? `Looking up heights: ${done} of ${points.length}…` : `Looking up ${points.length} heights…`,
+) {
   const batches = Array.from({ length: Math.ceil(points.length / BATCH) }, (_, index) => index * BATCH);
   const heights: (Height | null)[] = Array(points.length).fill(null);
   let done = 0;
   let next = 0;
-  say(`Looking up ${points.length} heights…`);
+  say(progress(0));
 
   const work = async () => {
     while (next < batches.length) {
@@ -49,7 +52,7 @@ export async function lookUpHeights(points: RoutePoint[], signal: AbortSignal, s
         break;
       }
       done += batch.length;
-      say(`Looking up heights: ${done} of ${points.length}…`);
+      say(progress(done));
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, batches.length) }, work));

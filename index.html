@@ -46,6 +46,7 @@
             <label><input id="mode-point" type="radio" name="mode" checked /><span>Point</span></label>
             <label><input id="mode-route" type="radio" name="mode" /><span>Route</span></label>
             <label><input id="mode-sight" type="radio" name="mode" /><span>Sight line</span></label>
+            <label><input id="mode-sun" type="radio" name="mode" /><span>Sun</span></label>
           </fieldset>
 
           <div id="point-tool" class="tool">
@@ -106,6 +107,43 @@
             </div>
             <p id="sight-status" class="route-status" role="status"></p>
           </div>
+
+          <div id="sun-tool" class="tool" hidden>
+            <h2>When does the sun get here?</h2>
+            <p id="sun-help" class="instructions">Click a place on the map and pick a day. You get the time the sun clears the hills around it, and the time it goes behind them.</p>
+            <form id="sun-form" aria-label="Find the hours of sun">
+              <div class="fields fields-single">
+                <label for="sun-day">Day
+                  <input id="sun-day" type="date" min="1950-01-01" max="2099-12-31" required />
+                </label>
+              </div>
+              <button id="sun-find" type="submit" class="lookup-button" disabled>Find the hours of sun</button>
+            </form>
+            <p id="sun-status" class="route-status" role="status"></p>
+          </div>
+        </div>
+
+        <div id="sun" class="profile" role="region" aria-labelledby="sun-title" hidden>
+          <div aria-live="polite">
+            <h2 id="sun-title">Hours of sun</h2>
+            <p id="sun-answer" class="sight-answer"></p>
+          </div>
+          <dl id="sun-facts" class="profile-facts"></dl>
+          <div id="sun-figure">
+            <p class="sight-key"><span class="key-ground">Ground in the direction of the sun</span><span class="key-sun">Sun in view</span><span class="key-hidden">Sun behind the ground</span></p>
+            <p id="sun-readout" class="profile-readout"></p>
+            <div id="sun-chart" class="profile-chart" role="slider" tabindex="0" aria-label="Time of day" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+          </div>
+          <div id="sun-notes" class="profile-notes"></div>
+          <details class="profile-details">
+            <summary>Where these heights come from</summary>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th scope="col">Grid</th><th scope="col">Height reference</th><th scope="col">Points read</th></tr></thead>
+                <tbody id="sun-sources"></tbody>
+              </table>
+            </div>
+          </details>
         </div>
 
         <div id="sight" class="profile" role="region" aria-labelledby="sight-title" hidden>

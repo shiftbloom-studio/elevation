@@ -272,7 +272,7 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
 .result-reading.reveal { animation: arrive .3s var(--settle) both; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.modes { display: flex; gap: 1.25rem; margin: 0 0 1.1rem; padding: 0; border: 0; border-bottom: 1px solid var(--line); }
+.modes { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin: 0 0 1.1rem; padding: 0; border: 0; border-bottom: 1px solid var(--line); }
 .modes label { position: relative; cursor: pointer; }
 .modes input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .modes span { display: grid; align-items: center; min-height: 2.75rem; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 630; }
@@ -328,7 +328,7 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
   background: var(--light);
 }
 
-.viewer:not([data-mode="route"]) #profile, .viewer:not([data-mode="sight"]) #sight { display: none; }
+.viewer:not([data-mode="route"]) #profile, .viewer:not([data-mode="sight"]) #sight, .viewer:not([data-mode="sun"]) #sun { display: none; }
 .sight-mark {
   display: grid;
   place-items: center;
@@ -344,14 +344,17 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
 }
 
 .sight-mark-blocked { height: auto; padding: .3rem .44rem; border: 1px solid var(--line-strong); border-radius: .24rem; background: var(--light); color: var(--root); font-size: .77rem; white-space: nowrap; }
+.fields-single { grid-template-columns: minmax(0, 1fr); }
 .field-hint { margin-top: .6rem; color: var(--muted); font-size: .85rem; }
 .sight-answer { margin-top: .4rem; max-width: 65ch; }
 .sight-key { display: flex; flex-wrap: wrap; gap: .2rem 1.4rem; font-size: .88rem; }
 .sight-key span { display: inline-flex; align-items: center; gap: .5rem; }
 .sight-key span::before { content: ""; width: 1.4rem; border-top: 2px solid var(--root); }
 .sight-key .key-line::before { border-color: var(--ink); }
+.sight-key .key-sun::before { border-top: 4px solid var(--ink); }
+.sight-key .key-hidden::before { border-top: 2px dotted var(--ink); }
 .profile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
-.profile-head h2, #sight-title { min-width: 0; font-size: clamp(1.5rem, 2.35vw, 1.9rem); font-weight: 710; line-height: 1.15; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.profile-head h2, #sight-title, #sun-title { min-width: 0; font-size: clamp(1.5rem, 2.35vw, 1.9rem); font-weight: 710; line-height: 1.15; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .profile-facts { display: flex; flex-wrap: wrap; gap: .6rem 2.2rem; margin: 1rem 0 1.1rem; }
 .profile-facts dt { color: var(--muted); font-size: .85rem; }
 .profile-facts dd { margin: 0; font: 600 1.15rem/1.35 var(--mono); letter-spacing: -.04em; white-space: nowrap; }
@@ -369,6 +372,8 @@ a:hover { color: var(--root); text-decoration-color: currentColor; }
 .profile-chart .mark { fill: var(--light); stroke: var(--root); stroke-width: 2.5; }
 .profile-chart .mark-line { stroke: var(--root); }
 .profile-chart .mark-label { fill: var(--root); font-weight: 650; }
+.profile-chart .sun-in-view { fill: none; stroke: var(--ink); stroke-width: 4; }
+.profile-chart .sun-hidden { fill: none; stroke: var(--ink); stroke-width: 2; stroke-dasharray: 1.5 4; }
 .profile-chart .cursor { stroke: var(--ink); }
 .profile-chart .cursor-dot { fill: var(--ink); stroke: var(--light); stroke-width: 2; }
 .profile-notes { display: grid; gap: .35rem; max-width: 75ch; font-size: .92rem; }

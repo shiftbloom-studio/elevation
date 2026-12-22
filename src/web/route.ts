@@ -148,7 +148,7 @@ export function sampleRoute(lines: Point[][]): RoutePoint[] {
 }
 
 /** An unnamed reference is only known to be the same within one source. */
-function heightSystem({ verticalDatum, sourceId, dataset }: Height) {
+export function heightSystem({ verticalDatum, sourceId, dataset }: Height) {
   return verticalDatum === "source-defined" ? `source-defined:${sourceId ?? dataset}` : verticalDatum;
 }
 

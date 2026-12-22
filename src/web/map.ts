@@ -12,7 +12,7 @@ const AUSTRIA_BOUNDS = [[9.52, 46.35], [17.21, 49.03]] as const;
 // Approximate WGS 84 extent of the 9 × 9 source blocks around Vienna used for the sample.
 const VIENNA_SAMPLE_BOUNDS = [[16.3564, 48.1966], [16.3900, 48.2192]] as const;
 
-export type MapMode = "point" | "route" | "sight";
+export type MapMode = "point" | "route" | "sight" | "sun";
 
 export function createMap(
   container: HTMLElement,
@@ -144,7 +144,8 @@ export function createMap(
         // Two quick clicks set two points and must not zoom.
         map.doubleClickZoom.disable();
         if (mode === "route") describeCanvas("add the map centre to the route", "route-help");
-        else describeCanvas("set a point at the map centre", "sight-help");
+        else if (mode === "sight") describeCanvas("set a point at the map centre", "sight-help");
+        else describeCanvas("choose the map centre", "sun-help");
       } else {
         map.doubleClickZoom.enable();
         describeCanvas("look up the map centre", "map-help");

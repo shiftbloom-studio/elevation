@@ -6,6 +6,7 @@ import type { Elevation } from "./elevation-cache";
 import type { Point, createMap } from "./map";
 import { initializeProfile } from "./profile";
 import { initializeSight } from "./sight-view";
+import { initializeSun } from "./sun-view";
 
 type Dataset = {
   id: string;
@@ -157,12 +158,14 @@ const viewer = element("viewer");
 const pointMode = element<HTMLInputElement>("mode-point");
 const routeMode = element<HTMLInputElement>("mode-route");
 const sightMode = element<HTMLInputElement>("mode-sight");
-const currentMode = () => routeMode.checked ? "route" : sightMode.checked ? "sight" : "point";
+const sunMode = element<HTMLInputElement>("mode-sun");
+const currentMode = () => routeMode.checked ? "route" : sightMode.checked ? "sight" : sunMode.checked ? "sun" : "point";
 const names = { datumName, sourceName };
 const onStart = () => { userHasSelected = true; };
-// Both tools draw into the same map layers, so each one reaches the map only while it is in use.
-const profile = initializeProfile({ map: () => currentMode() === "sight" ? undefined : map, onStart, names });
+// The tools draw into the same map layers, so each one reaches the map only while it is in use.
+const profile = initializeProfile({ map: () => currentMode() === "route" || currentMode() === "point" ? map : undefined, onStart, names });
 const sight = initializeSight({ map: () => currentMode() === "sight" ? map : undefined, onStart, names });
+const sun = initializeSun({ map: () => currentMode() === "sun" ? map : undefined, onStart, names });
 
 function showMode() {
   const mode = currentMode();
@@ -170,9 +173,12 @@ function showMode() {
   element("point-tool").hidden = mode !== "point";
   element("route-tool").hidden = mode !== "route";
   element("sight-tool").hidden = mode !== "sight";
+  element("sun-tool").hidden = mode !== "sun";
   map?.setMode(mode);
   if (mode === "sight") {
     sight.restore();
+  } else if (mode === "sun") {
+    sun.restore();
   } else {
     map?.setSightMarks([]);
     profile.restore(false);
@@ -182,6 +188,7 @@ function showMode() {
 pointMode.addEventListener("change", showMode);
 routeMode.addEventListener("change", showMode);
 sightMode.addEventListener("change", showMode);
+sunMode.addEventListener("change", showMode);
 
 const dropHint = element("drop-hint");
 const carriesFile = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
@@ -209,7 +216,8 @@ function mapSelection({ latitude, longitude }: Point) {
   if (mode !== "point") {
     const point = { latitude: Number(latitude.toFixed(7)), longitude: Number(longitude.toFixed(7)) };
     if (mode === "route") profile.addPoint(point);
-    else sight.addPoint(point);
+    else if (mode === "sight") sight.addPoint(point);
+    else sun.setPlace(point);
     return;
   }
   userHasSelected = true;
@@ -238,6 +246,7 @@ async function initializeMap() {
     mapMessage("The map is unavailable in this browser. You can still enter coordinates.");
     profile.mapUnavailable();
     sight.mapUnavailable();
+    sun.mapUnavailable();
   }
 }
 

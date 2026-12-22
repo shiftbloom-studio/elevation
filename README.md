@@ -22,6 +22,10 @@ The map also measures routes. Draw a line or open a GPX file to get its height p
 
 A third tool checks whether two points can see each other over the ground, from heights you enter for each end. It reads up to 256 points along the great circle and lowers the sight line by `a × b × (1 − k) ÷ (2 × R)`, where `a` and `b` are the distances to the two ends, `R` is 6,371 km and `k = 0.13` is the usual refraction coefficient for average air. It gives no answer over a data gap or a change of height system. Bare-ground models leave out trees and buildings, and a ridge narrower than the point spacing can be missed.
 
+A fourth tool answers when the sun reaches a place on a given day. The browser works out where the sun stands and reads up to 1,024 heights in steps of 256 and then 128, first spread over the day and then on the ridges that could hide the sun. That can be more than the rate limit allows in 10 seconds, and the tool then waits for a moment. The times are for the upper edge of the sun, 1.7 m above bare ground, in average air. Trees and buildings are not part of it. There is no answer while the sun stands over a stretch without terrain data.
+
+How well this holds: the sun's position is within 0.01° of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for 100 moments between the equator and Tromsø. For 240 random pairs of a place and a day around Elm in Switzerland, against every few metres of the 2 m swissALTI3D grid, 96 % of the first and last times were within 5 minutes and 2 % were off by more than 10. Viganella in Italy, whose sun is known to return on 2 February, gets its first sun on that day. Where the sun skims along a ridge, a few metres of ground can move a time much further.
+
 ## Run the Vienna sample
 
 Use Node.js 26 (CI runs 26; `engines` requires 22.12 or newer) and a Python environment that supports the pinned NumPy and Rasterio wheels. The sample reads only the needed byte ranges from Mapterhorn’s original archive and seeds the local Workers R2 emulator. It covers central Vienna on the same grid as the national release.
