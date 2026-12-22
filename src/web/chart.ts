@@ -4,7 +4,7 @@ import type { Height, ProfilePoint, Run } from "./route";
 
 const CHART_HEIGHT = 250;
 const MARGIN = { top: 26, right: 12, bottom: 28, left: 52 };
-const SVG = "http://www.w3.org/2000/svg";
+export const SVG = "http://www.w3.org/2000/svg";
 
 export type SourceNames = {
   datumName: (code: string) => string;
@@ -25,7 +25,7 @@ export function element<T extends HTMLElement>(id: string) {
   return target as T;
 }
 
-function draw(parent: Element, name: string, attributes: Record<string, string | number>, text?: string) {
+export function draw(parent: Element, name: string, attributes: Record<string, string | number>, text?: string) {
   const node = document.createElementNS(SVG, name);
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
   if (text !== undefined) node.textContent = text;
@@ -44,7 +44,7 @@ export function length(value: number) {
   return `${new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits }).format(value / 1_000)} km`;
 }
 
-function ticks(from: number, to: number, count: number) {
+export function ticks(from: number, to: number, count: number) {
   const rough = (to - from) / count;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough)!;
@@ -53,7 +53,7 @@ function ticks(from: number, to: number, count: number) {
   return values;
 }
 
-function referenceName(height: Height, { datumName }: SourceNames) {
+export function referenceName(height: Height, { datumName }: SourceNames) {
   return height.verticalDatum === "source-defined" ? "Reference not named" : datumName(height.verticalDatum);
 }
 
