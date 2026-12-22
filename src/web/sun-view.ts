@@ -78,16 +78,20 @@ export function initializeSun({ map, onStart, names }: Options) {
     select(undefined);
   }
 
-  /** The ridge that hides the sun right before it appears, or right after it is gone. */
-  function ridge(time: number, before: boolean) {
-    const ray = before ? shown?.rays.findLast((one) => one.time <= time && margin(one) >= 0) : shown?.rays.find((one) => one.time >= time && margin(one) >= 0);
-    return ray && place && pointAt(place, ray.azimuth, highest(ray).distance);
+  /** The ridge that hides the sun right before it appears, or right after it is gone. None when no ground is known to do so. */
+  function ridge(sunny: SunSpan | undefined, side: -1 | 1) {
+    if (!shown || !place || !sunny) return;
+    if (shown.spans[shown.spans.indexOf(sunny) + side]?.state !== "shade") return;
+    const ray = side < 0
+      ? shown.rays.findLast((one) => one.time <= sunny.from && margin(one) >= 0)
+      : shown.rays.find((one) => one.time >= sunny.to && margin(one) >= 0);
+    return ray && pointAt(place, ray.azimuth, highest(ray).distance);
   }
 
   function drawMap() {
     const sunny = shown?.spans.filter(({ state }) => state === "sun") ?? [];
-    const first = sunny.length ? ridge(sunny[0].from, true) : undefined;
-    const last = sunny.length ? ridge(sunny.at(-1)!.to, false) : undefined;
+    const first = ridge(sunny[0], -1);
+    const last = ridge(sunny.at(-1), 1);
     map()?.setRoute(place ? [first, last].filter((end) => end !== undefined).map((end) => [place!, end]) : [], false);
     map()?.setSightMarks([
       ...place ? [{ point: place, label: "", blocked: false }] : [],
