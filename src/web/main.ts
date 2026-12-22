@@ -5,6 +5,7 @@ import { elevationGeneration, getSavedElevation, isElevation, saveElevation } fr
 import type { Elevation } from "./elevation-cache";
 import type { Point, createMap } from "./map";
 import { initializeProfile } from "./profile";
+import { initializeSight } from "./sight-view";
 
 type Dataset = {
   id: string;
@@ -155,22 +156,32 @@ async function lookup(point: Point, revealOnMap: boolean) {
 const viewer = element("viewer");
 const pointMode = element<HTMLInputElement>("mode-point");
 const routeMode = element<HTMLInputElement>("mode-route");
-const profile = initializeProfile({
-  map: () => map,
-  onStart: () => { userHasSelected = true; },
-  datumName,
-  sourceName,
-});
+const sightMode = element<HTMLInputElement>("mode-sight");
+const currentMode = () => routeMode.checked ? "route" : sightMode.checked ? "sight" : "point";
+const names = { datumName, sourceName };
+const onStart = () => { userHasSelected = true; };
+// Both tools draw into the same map layers, so each one reaches the map only while it is in use.
+const profile = initializeProfile({ map: () => currentMode() === "sight" ? undefined : map, onStart, names });
+const sight = initializeSight({ map: () => currentMode() === "sight" ? map : undefined, onStart, names });
 
 function showMode() {
-  viewer.dataset.mode = routeMode.checked ? "route" : "point";
-  element("point-tool").hidden = routeMode.checked;
-  element("route-tool").hidden = !routeMode.checked;
-  map?.setRouteMode(routeMode.checked);
+  const mode = currentMode();
+  viewer.dataset.mode = mode;
+  element("point-tool").hidden = mode !== "point";
+  element("route-tool").hidden = mode !== "route";
+  element("sight-tool").hidden = mode !== "sight";
+  map?.setMode(mode);
+  if (mode === "sight") {
+    sight.restore();
+  } else {
+    map?.setSightMarks([]);
+    profile.restore(false);
+  }
 }
 
 pointMode.addEventListener("change", showMode);
 routeMode.addEventListener("change", showMode);
+sightMode.addEventListener("change", showMode);
 
 const dropHint = element("drop-hint");
 const carriesFile = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
@@ -194,8 +205,11 @@ window.addEventListener("drop", (event) => {
 });
 
 function mapSelection({ latitude, longitude }: Point) {
-  if (routeMode.checked) {
-    profile.addPoint({ latitude: Number(latitude.toFixed(7)), longitude: Number(longitude.toFixed(7)) });
+  const mode = currentMode();
+  if (mode !== "point") {
+    const point = { latitude: Number(latitude.toFixed(7)), longitude: Number(longitude.toFixed(7)) };
+    if (mode === "route") profile.addPoint(point);
+    else sight.addPoint(point);
     return;
   }
   userHasSelected = true;
@@ -216,13 +230,14 @@ async function initializeMap() {
     const { createMap } = await import("./map");
     map = createMap(element("terrain-map"), mapSelection, mapMessage);
     setInitialMapView();
-    map.setPoint(selected, userHasSelected && !routeMode.checked);
-    profile.restore();
-    map.setRouteMode(routeMode.checked);
+    map.setPoint(selected, userHasSelected && currentMode() === "point");
+    profile.restore(true);
+    showMode();
     if (!elevationUnit.hidden) map.setReading(`${elevationValue.textContent} m`);
   } catch {
     mapMessage("The map is unavailable in this browser. You can still enter coordinates.");
     profile.mapUnavailable();
+    sight.mapUnavailable();
   }
 }
 

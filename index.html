@@ -45,6 +45,7 @@
             <legend class="visually-hidden">What to look up</legend>
             <label><input id="mode-point" type="radio" name="mode" checked /><span>Point</span></label>
             <label><input id="mode-route" type="radio" name="mode" /><span>Route</span></label>
+            <label><input id="mode-sight" type="radio" name="mode" /><span>Sight line</span></label>
           </fieldset>
 
           <div id="point-tool" class="tool">
@@ -84,6 +85,50 @@
             <p id="route-status" class="route-status" role="status"></p>
             <p class="route-privacy">A GPX file stays in your browser. Up to <span id="route-limit">256</span> points along the route are sent to look up their heights.</p>
           </div>
+
+          <div id="sight-tool" class="tool" hidden>
+            <h2>Is the view open?</h2>
+            <p id="sight-help" class="instructions">Click two points on the map to see if the ground between them blocks the view.</p>
+            <form id="sight-form" aria-label="Check the sight line">
+              <div class="fields">
+                <label for="sight-height-a">A, metres above ground
+                  <input id="sight-height-a" type="number" inputmode="decimal" step="any" min="0" max="1000" value="1.7" required />
+                </label>
+                <label for="sight-height-b">B, metres above ground
+                  <input id="sight-height-b" type="number" inputmode="decimal" step="any" min="0" max="1000" value="1.7" required />
+                </label>
+              </div>
+              <button id="sight-check" type="submit" class="lookup-button" disabled>Check the view</button>
+            </form>
+            <p class="field-hint">1.7 m is eye level. Enter the height of the mast, tower or antenna instead.</p>
+            <div class="route-actions">
+              <button id="sight-clear" type="button" class="plain-button" disabled>Clear points</button>
+            </div>
+            <p id="sight-status" class="route-status" role="status"></p>
+          </div>
+        </div>
+
+        <div id="sight" class="profile" role="region" aria-labelledby="sight-title" hidden>
+          <div aria-live="polite">
+            <h2 id="sight-title">Sight line</h2>
+            <p id="sight-answer" class="sight-answer"></p>
+          </div>
+          <dl id="sight-facts" class="profile-facts"></dl>
+          <div id="sight-figure">
+            <p id="sight-key" class="sight-key"><span class="key-ground">Ground</span><span class="key-line">Sight line from A to B</span></p>
+            <p id="sight-readout" class="profile-readout"></p>
+            <div id="sight-chart" class="profile-chart" role="slider" tabindex="0" aria-label="Position between A and B" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+          </div>
+          <div id="sight-notes" class="profile-notes"></div>
+          <details class="profile-details">
+            <summary>Where these heights come from</summary>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th scope="col">From A</th><th scope="col">Height reference</th><th scope="col">Grid</th></tr></thead>
+                <tbody id="sight-sources"></tbody>
+              </table>
+            </div>
+          </details>
         </div>
 
         <div id="profile" class="profile" role="region" aria-labelledby="profile-title" hidden>
