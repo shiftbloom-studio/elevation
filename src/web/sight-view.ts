@@ -103,7 +103,6 @@ export function initializeSight({ map, onStart, names }: Options) {
     try {
       const points = await lookUpHeights(samples, controller.signal, say);
       if (request !== controller) return;
-      say("");
       ground = { points, runs: splitRuns(points) };
       showAnswer(true);
     } catch (error) {
@@ -127,11 +126,19 @@ export function initializeSight({ map, onStart, names }: Options) {
 
   function showAnswer(scroll: boolean) {
     if (!ground) return;
+    blocked = undefined;
+    // The fields stay editable while the ground is loading. Without two valid heights there is no answer.
+    if (!form.checkValidity()) {
+      panel.hidden = true;
+      drawMarks();
+      say("Enter a height from 0 to 1,000 m for A and B.", true);
+      return;
+    }
+    say("");
     const { points, runs } = ground;
     const above = [heightA.valueAsNumber, heightB.valueAsNumber];
     const sight = checkSight(points, runs, above[0], above[1]);
     const total = points.at(-1)!.distance;
-    blocked = undefined;
 
     if (sight) {
       const place = `${length(points[sight.tightest].distance)} from A`;
@@ -181,8 +188,7 @@ export function initializeSight({ map, onStart, names }: Options) {
   });
   form.addEventListener("input", () => {
     // The ground is already known, so new heights need no new lookup.
-    if (ground && form.checkValidity()) showAnswer(false);
-    else panel.hidden = true;
+    showAnswer(false);
   });
   clearButton.addEventListener("click", () => setEnds([]));
 
