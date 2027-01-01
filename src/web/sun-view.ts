@@ -196,7 +196,7 @@ export function initializeSun({ map, onStart, names }: Options) {
       `Times are in the time zone of this device, ${clock.resolvedOptions().timeZone}.`,
       "Bare-ground models leave out trees and buildings. They can keep the sun away for longer.",
       ...surface ? ["Part of the ground comes from a surface model. Its coarse cells can already hold trees and roofs."] : [],
-      ...rays.length ? [`The ground was read at ${points.length.toLocaleString("en-GB")} points, most of them on ridges that could hide the sun. A narrow peak can still be missed, and where the sun skims along a ridge, a few metres of ground move the time by many minutes. Away from the first and last sun the drawn skyline is rough.`] : [],
+      ...rays.length ? [`The ground was read at ${points.length.toLocaleString("en-GB")} points, most of them on ridges that could hide the sun. A narrow peak can still be missed, and where the sun skims along a ridge, a few metres of ground move the time by many minutes.`] : [],
       ...systems > 1 ? [`The heights come from ${systems} height systems, which can lie a metre or two apart. That hardly matters for distant mountains but can move the time when a hill is close.`] : [],
       ...rays.length ? [`The times are for the upper edge of the sun, seen ${EYE_HEIGHT} m above the ground through average air.`] : [],
     ]);

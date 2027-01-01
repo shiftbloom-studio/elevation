@@ -1,6 +1,6 @@
 # Elevation API
 
-The public API is configured for `https://elevation.shiftbloom.studio/api`. The examples use the local Worker on port 8787. The API accepts WGS 84 latitude and longitude in decimal degrees. It is public, serves JSON and supports cross-origin requests.
+The public API runs at `https://elevation.shiftbloom.studio/api`. The examples use the local Worker on port 8787. The API accepts WGS 84 latitude and longitude in decimal degrees. It is public, serves JSON and supports cross-origin requests.
 
 ## Active datasets
 
@@ -109,17 +109,6 @@ The script schedules traffic independently of response completion and checks tha
 The default workload repeats covered points in central Vienna. To measure a wider working set, pass `--points coordinates.json` with an array of covered `{"latitude":48.208174,"longitude":16.373819}` objects. Test points across different raster blocks for the cold-data path and repeated points for the warm path. Use `--batch-size 32` to exercise the largest batch.
 
 Use `--url https://<staging-host>` for a deployed test with R2. Give the load generators enough staging rate-limit allowance for both request count and batch weight. Run from representative client regions and compare results with Worker CPU time, wall time and error metrics. Local runs exercise workerd and local R2 storage. A deployed test measures the network and regional cache characteristics of the service. [Cloudflare local development](https://developers.cloudflare.com/workers/local-development/) · [Worker metrics](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/) · [Cache locality](https://developers.cloudflare.com/workers/runtime-apis/cache/)
-
-### Vienna prototype measurements
-
-The local workerd harness completed 3,000 requests in each 30-second run at 100 requests per second, split evenly between single lookups and batches of eight. Each run covered 81 real Mapterhorn blocks with zero failed or dropped requests.
-
-| Cache at start | Single p95 / p99 | Batch p95 / p99 | Local latency targets |
-| --- | ---: | ---: | --- |
-| Prewarmed | 19 / 37 ms | 23 / 42 ms | Passed |
-| Cold | 1,261 / 2,180 ms | 1,276 / 2,156 ms | Missed |
-
-The cold run includes filling the local cache from the R2 emulator. The performance release gate is a staging run with the national dataset, real R2 and a representative mix of cached and uncached points.
 
 ## Cloudflare capacity and request costs
 
