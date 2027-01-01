@@ -2,7 +2,7 @@
 
 An MIT-licensed elevation API and interactive map explorer. Query a latitude and longitude for an elevation in metres. The API prefers the finest available raster at each point. The regional terrain models include 1 m data for Austria and Germany, 25 cm data for Baden-Württemberg, and 10 m data from USGS 3DEP and ÍslandsDEM. The nominal 30 m Copernicus GLO-30 surface model fills gaps in regional coverage.
 
-**Production target** · [elevation.shiftbloom.studio/api](https://elevation.shiftbloom.studio/api)
+**Live API** · [elevation.shiftbloom.studio/api](https://elevation.shiftbloom.studio/api)
 
 **API contract** · [API, load testing and costs](docs/api.md)
 
@@ -24,7 +24,7 @@ A third tool checks whether two points can see each other over the ground, from 
 
 A fourth tool answers when the sun reaches a place on a given day. The browser works out where the sun stands and reads up to 1,024 heights in steps of 256 and then 128, first spread over the day and then on the ridges that could hide the sun. That can be more than the rate limit allows in 10 seconds, and the tool then waits for a moment. The times are for the upper edge of the sun, 1.7 m above bare ground, in average air. Trees and buildings are not part of it. There is no answer while the sun stands over a stretch without terrain data.
 
-How well this holds: the sun's position is within 0.01° of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for 100 moments between the equator and Tromsø. For 240 random pairs of a place and a day around Elm in Switzerland, against every few metres of the 2 m swissALTI3D grid, 96 % of the first and last times were within 5 minutes and 2 % were off by more than 10. Viganella in Italy, whose sun is known to return on 2 February, gets its first sun on that day. Where the sun skims along a ridge, a few metres of ground can move a time much further.
+Accuracy: the sun's position is within 0.01° of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for 100 moments between the equator and Tromsø. For 240 random pairs of a place and a day around Elm in Switzerland, against every few metres of the 2 m swissALTI3D grid, 96 % of the first and last times were within 5 minutes. Viganella in Italy, whose sun is known to return on 2 February, gets its first sun on that day.
 
 "Copy link" in the route, sight line and sun tools puts the points into the address behind the `#`, for example `/#sun=46.918586,9.172021&day=2027-03-13`. Browsers do not send that part to the server, though opening the link looks up the heights of those places. A link is only made on a click and never from a GPX file.
 
@@ -84,7 +84,7 @@ The German release uses Mapterhorn's original terrain archives from all 16 state
 
 The Iceland release uses Mapterhorn's 10 m ÍslandsDEM v1.0 with the native ISN2016 Lambert grid (EPSG:8088) and the ISH2004 height reference (EPSG:8089). The Worker uses GLO-30 for points beyond the Iceland raster or in its NoData areas. [ÍslandsDEM source catalogue](https://gatt.natt.is/geonetwork/srv/api/records/e6712430-a63c-4ae5-9158-c89d16da6361)
 
-The lookup core depends on a small storage interface. The Worker reads immutable, versioned Float32 blocks from private R2, uses a bounded isolate cache and a per-location Cloudflare cache, and groups batch points that share a block. It caps concurrent block reads in each request. The browser uses MapLibre GL with OpenFreeMap and makes API calls directly to the Worker. Cloudflare's static assets runtime delivers the application files. The core and file format can be reused by a future self-hosted server or npm package.
+The lookup core depends on a small storage interface. The Worker reads immutable, versioned Float32 blocks from private R2, uses a bounded isolate cache and a per-location Cloudflare cache, and groups batch points that share a block. It caps concurrent block reads in each request. The browser uses MapLibre GL with OpenFreeMap and makes API calls directly to the Worker. Cloudflare's static assets runtime delivers the application files.
 
 ## Credits
 

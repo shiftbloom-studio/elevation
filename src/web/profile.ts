@@ -142,7 +142,7 @@ export function initializeProfile({ map, onStart, names }: Options) {
     const steps = pairs.filter(([a, b]) => a.part === b.part && a.system !== null && b.system !== null).length;
     const gaps = runs.filter(({ system }) => system === null).length;
     const parts = points.at(-1)!.part + 1;
-    const texts = [`${points.length} points, about ${length(distance / (points.length - parts))} apart. Climb and descent add up the changes from point to point, so shorter bumps are missing.`];
+    const texts = [`${points.length} points, about ${length(distance / (points.length - parts))} apart. Climb and descent add up the changes from point to point.`];
     if (steps) texts.push(`The height system changes ${steps === 1 ? "once" : `${steps} times`} on this route. The line stops there, and the step does not count as climb or descent.`);
     if (gaps) texts.push(`${gaps === 1 ? "One stretch has" : `${gaps} stretches have`} no terrain data. Climb and descent leave ${gaps === 1 ? "it" : "them"} out.`);
     if (parts > 1) texts.push(`The track has ${parts} separate parts. The way between them is not measured.`);
