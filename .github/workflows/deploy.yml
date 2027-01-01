@@ -55,6 +55,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Imports read archives of many gigabytes in dozens of long jobs. That is not work for GitHub-hosted runners,
+  # so they only start once the repository variable IMPORT_RUNNER names the label of our own runner.
+  import-runner:
+    if: startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-') || inputs.dataset == 'prepare-regional'
+    name: Check that imports have their own runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - if: vars.IMPORT_RUNNER == ''
+        run: |
+          echo '::error::Imports do not run on GitHub-hosted runners. Set the repository variable IMPORT_RUNNER to the label of a self-hosted runner.'
+          exit 1
+
   plan-regional:
     if: endsWith(inputs.dataset, '-regional')
     name: Plan the Mapterhorn regional archive and raster batches
@@ -98,10 +111,10 @@ jobs:
           PY
 
   archive-regional:
-    needs: plan-regional
+    needs: [import-runner, plan-regional]
     if: endsWith(inputs.dataset, '-regional') && inputs.dataset != 'publish-regional'
     name: Transfer regional Mapterhorn archive ${{ matrix.source }} into R2
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -127,7 +140,7 @@ jobs:
     needs: [plan-regional, archive-regional]
     if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
     name: Import regional raster ${{ matrix.source }} shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -155,7 +168,7 @@ jobs:
     needs: [plan-regional, import-regional]
     if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
     name: Index the completed regional raster ${{ matrix.source }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -204,9 +217,10 @@ jobs:
           python -u scripts/data/import_regional.py verify --release "$REGIONAL_RELEASE"
 
   archive:
+    needs: import-runner
     if: ${{ !endsWith(inputs.dataset, '-regional') && (startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-')) }}
     name: Transfer the original Mapterhorn ${{ matrix.source }} archive into R2
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -233,7 +247,7 @@ jobs:
     needs: archive
     if: startsWith(inputs.dataset, 'import-') && inputs.dataset != 'import-regional'
     name: Import ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false

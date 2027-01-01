@@ -3,12 +3,28 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      # lerc stays on 4.3.0: src/worker/native-lerc.ts calls the minified exports of exactly that WASM file
+      npm:
+        patterns: ["*"]
+        exclude-patterns: ["lerc"]
+
   - package-ecosystem: pip
     directory: /scripts/data
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      python:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]
