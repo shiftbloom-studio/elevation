@@ -16,16 +16,16 @@
     "load:local": "node scripts/benchmark-local.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "5.3.0",
-    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@fontsource-variable/bricolage-grotesque": "5.3.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "lerc": "4.3.0",
     "maplibre-gl": "6.20.0",
-    "proj4": "2.23.0"
+    "proj4": "2.23.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261202.1",
     "typescript": "7.0.2",
-    "vite": "8.4.1",
+    "vite": "8.4.6",
     "wrangler": "4.170.0"
   },
   "overrides": { "miniflare": { "ws": "8.23.1" } }
