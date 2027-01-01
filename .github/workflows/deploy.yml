@@ -57,6 +57,7 @@ concurrency:
 jobs:
   # Imports read archives of many gigabytes in dozens of long jobs. That is not work for GitHub-hosted runners,
   # so they only start once the repository variable IMPORT_RUNNER names the label of our own runner.
+  # The import jobs also ask for the label self-hosted, which no GitHub-hosted runner has.
   import-runner:
     if: startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-') || inputs.dataset == 'prepare-regional'
     name: Check that imports have their own runner
@@ -66,7 +67,7 @@ jobs:
       - env:
           IMPORT_RUNNER: ${{ vars.IMPORT_RUNNER }}
         run: |
-          case "$IMPORT_RUNNER" in
+          case "${IMPORT_RUNNER,,}" in
             ''|ubuntu-*|windows-*|macos-*)
               echo '::error::Imports do not run on GitHub-hosted runners. Set the repository variable IMPORT_RUNNER to the label of a self-hosted runner.'
               exit 1 ;;
@@ -118,7 +119,7 @@ jobs:
     needs: [import-runner, plan-regional]
     if: endsWith(inputs.dataset, '-regional') && inputs.dataset != 'publish-regional'
     name: Transfer regional Mapterhorn archive ${{ matrix.source }} into R2
-    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
+    runs-on: [self-hosted, "${{ vars.IMPORT_RUNNER || 'self-hosted' }}"]
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -144,7 +145,7 @@ jobs:
     needs: [plan-regional, archive-regional]
     if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
     name: Import regional raster ${{ matrix.source }} shard ${{ matrix.shard }}
-    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
+    runs-on: [self-hosted, "${{ vars.IMPORT_RUNNER || 'self-hosted' }}"]
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -172,7 +173,7 @@ jobs:
     needs: [plan-regional, import-regional]
     if: inputs.dataset == 'import-regional' || inputs.dataset == 'prepare-regional'
     name: Index the completed regional raster ${{ matrix.source }}
-    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
+    runs-on: [self-hosted, "${{ vars.IMPORT_RUNNER || 'self-hosted' }}"]
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -199,7 +200,7 @@ jobs:
     if: always() && !cancelled() && needs.plan-regional.result == 'success' && (inputs.dataset == 'publish-regional' || (inputs.dataset == 'import-regional' && needs.index-regional.result == 'success'))
     name: Publish and verify the regional release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -224,7 +225,7 @@ jobs:
     needs: import-runner
     if: ${{ !endsWith(inputs.dataset, '-regional') && (startsWith(inputs.dataset, 'archive-') || startsWith(inputs.dataset, 'import-')) }}
     name: Transfer the original Mapterhorn ${{ matrix.source }} archive into R2
-    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
+    runs-on: [self-hosted, "${{ vars.IMPORT_RUNNER || 'self-hosted' }}"]
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -251,7 +252,7 @@ jobs:
     needs: archive
     if: startsWith(inputs.dataset, 'import-') && inputs.dataset != 'import-regional'
     name: Import ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} raster shard ${{ matrix.shard }}
-    runs-on: ${{ vars.IMPORT_RUNNER || 'self-hosted' }}
+    runs-on: [self-hosted, "${{ vars.IMPORT_RUNNER || 'self-hosted' }}"]
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -279,7 +280,7 @@ jobs:
     needs: import-raster
     name: Publish and verify the ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -300,7 +301,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main' && !endsWith(inputs.dataset, '-regional') && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       DATASET_SCOPE: ${{ inputs.dataset == 'sample' && 'sample' || 'national' }}
       DATASET_RELEASE: ${{ inputs.dataset == 'sample' && 'at1-vienna-sample-v1' || 'at1-2025-v1' }}
