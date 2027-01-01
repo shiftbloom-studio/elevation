@@ -28,5 +28,5 @@
     "vite": "8.4.6",
     "wrangler": "4.170.0"
   },
-  "overrides": { "miniflare": { "ws": "8.23.1" } }
+  "overrides": { "miniflare": { "ws": "8.23.4" } }
 }
