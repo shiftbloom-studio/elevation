@@ -63,16 +63,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - if: vars.IMPORT_RUNNER == ''
+      - env:
+          IMPORT_RUNNER: ${{ vars.IMPORT_RUNNER }}
         run: |
-          echo '::error::Imports do not run on GitHub-hosted runners. Set the repository variable IMPORT_RUNNER to the label of a self-hosted runner.'
-          exit 1
+          case "$IMPORT_RUNNER" in
+            ''|ubuntu-*|windows-*|macos-*)
+              echo '::error::Imports do not run on GitHub-hosted runners. Set the repository variable IMPORT_RUNNER to the label of a self-hosted runner.'
+              exit 1 ;;
+          esac
 
   plan-regional:
     if: endsWith(inputs.dataset, '-regional')
     name: Plan the Mapterhorn regional archive and raster batches
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     outputs:
       archives: ${{ steps.matrix.outputs.archives }}
       imports: ${{ steps.matrix.outputs.imports }}
@@ -195,7 +199,7 @@ jobs:
     if: always() && !cancelled() && needs.plan-regional.result == 'success' && (inputs.dataset == 'publish-regional' || (inputs.dataset == 'import-regional' && needs.index-regional.result == 'success'))
     name: Publish and verify the regional release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -275,7 +279,7 @@ jobs:
     needs: import-raster
     name: Publish and verify the ${{ inputs.dataset == 'import-is' && 'Icelandic' || inputs.dataset == 'import-de' && 'German' || inputs.dataset == 'import-us' && 'USGS 3DEP' || 'global' }} release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -296,7 +300,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main' && !endsWith(inputs.dataset, '-regional') && !startsWith(inputs.dataset, 'archive-') && !startsWith(inputs.dataset, 'import-')
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     env:
       DATASET_SCOPE: ${{ inputs.dataset == 'sample' && 'sample' || 'national' }}
       DATASET_RELEASE: ${{ inputs.dataset == 'sample' && 'at1-vienna-sample-v1' || 'at1-2025-v1' }}
