@@ -24,7 +24,7 @@
     "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v39"
   },
   "ratelimits": [
-    { "name": "API_RATE", "namespace_id": "55110003", "simple": { "limit": 600, "period": 10 } }
+    { "name": "API_RATE", "namespace_id": "55110003", "simple": { "limit": 2400, "period": 10 } }
   ],
   "previews": {
     "r2_buckets": [{ "binding": "TERRAIN", "bucket_name": "elevation-at" }],
@@ -37,7 +37,7 @@
       "MAPTERHORN_DATASET_RELEASE": "mapterhorn-regional-v38"
     },
     "ratelimits": [
-      { "name": "API_RATE", "namespace_id": "55110018", "simple": { "limit": 600, "period": 10 } }
+      { "name": "API_RATE", "namespace_id": "55110018", "simple": { "limit": 2400, "period": 10 } }
     ],
     "version_metadata": { "binding": "CF_VERSION_METADATA" }
   },
