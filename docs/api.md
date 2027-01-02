@@ -94,7 +94,7 @@ Run a short smoke test against the local Worker with its normal rate limits.
 node scripts/load.mjs --mode mixed --rate 10 --seconds 10
 ```
 
-The public limit uses 600 units per 10 seconds for each IPv4 address or IPv6 `/64` prefix in a Cloudflare location. Each lookup consumes two units plus one per coordinate. Metadata and malformed lookup requests consume three units. Cloudflare’s counters are approximate and local to each Cloudflare location. [Cloudflare rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+The public limit uses 2,400 units per 10 seconds for each IPv4 address or IPv6 `/64` prefix in a Cloudflare location. Each lookup consumes two units plus one per coordinate. Metadata and malformed lookup requests consume three units. Cloudflare’s counters are approximate and local to each Cloudflare location. [Cloudflare rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 
 Use a separate local or staging Worker for 100 requests per second from one load generator. Set `API_RATE` above 3,000 units per 10 seconds for single lookups or above 34,000 for batches of 32.
 

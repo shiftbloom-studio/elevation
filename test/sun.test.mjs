@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { daylight, readSun, sunPosition } from '../src/web/sun.ts';
 import { distanceBetween } from '../src/web/route.ts';
@@ -55,4 +56,22 @@ test('gives no answer while the sun stands over a data gap, unless nearer ground
   const hidden = await readSun(place, '2026-12-21', gap(true));
   assert.deepEqual(hidden.spans.map(({ state }) => state), ['shade', 'sun']);
   assert.equal(await readSun(place, '2026-12-21', ground(() => null)), undefined);
+});
+
+test('answers two days in a row within the public rate limit', async () => {
+  const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  const limits = [...config.matchAll(/"limit": (\d+), "period": 10 /g)].map(([, limit]) => Number(limit));
+  assert.equal(limits.length, 2);
+  const rough = (distance, azimuth) => 1_500 + 900 * Math.sin(distance / 900) * Math.cos(azimuth / 7) + 300 * Math.sin(distance / 130 + azimuth);
+  for (const height of [() => 0, rough, (distance, azimuth) => azimuth < 120 && distance > 3_000 ? null : rough(distance, azimuth)]) {
+    for (const day of ['2026-12-21', '2027-03-21', '2027-06-21']) {
+      let units = 0;
+      await readSun(place, day, (points) => {
+        // A request takes up to 32 points and costs two units more than it has points.
+        units += points.length + 2 * Math.ceil(points.length / 32);
+        return ground(height)(points);
+      });
+      assert.ok(units > 500 && 2 * units <= Math.min(...limits), `${units} units on ${day}`);
+    }
+  }
 });
